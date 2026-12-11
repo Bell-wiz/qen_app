@@ -1,0 +1,913 @@
+package et.bell.qen;
+
+import android.Manifest;
+import android.app.ActionBar;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.TimePickerDialog;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.text.InputType;
+import android.util.TypedValue;
+import android.view.GestureDetector;
+import android.view.Gravity;
+import android.view.Menu;
+import android.view.MenuItem;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.NumberPicker;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.Month;
+import java.time.YearMonth;
+import java.time.format.TextStyle;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+public class MainActivity extends Activity {
+    private static final int TAB_MONTH = 0, TAB_CONVERT = 1, TAB_HOLIDAYS = 2, TAB_REMINDERS = 3;
+    private static final int MENU_TODAY = 1, MENU_GEEZ = 2, MENU_WEEK = 3, MENU_LANG = 4;
+    private static final int REQ_NOTIFY = 7;
+    private static final int MIN_YEAR = 1800, MAX_YEAR = 2200;
+
+    private Ui.Palette p;
+    private FrameLayout content;
+    private LinearLayout nav;
+    private GestureDetector swipe;
+
+    private int tab = TAB_MONTH;
+    private int viewYear, viewMonth; // Ethiopian month on the month screen
+    private int holYear;             // Ethiopian year on the holidays screen
+    private EthDate convE;           // converter state
+    private LocalDate convG;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        p = Ui.palette(this);
+        EthDate t = EthDate.today();
+        viewYear = t.year;
+        viewMonth = t.month;
+        holYear = t.year;
+        convE = t;
+        convG = LocalDate.now();
+        if (state != null) {
+            tab = state.getInt("tab", TAB_MONTH);
+            viewYear = state.getInt("vy", viewYear);
+            viewMonth = state.getInt("vm", viewMonth);
+            holYear = state.getInt("hy", holYear);
+        }
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(p.bg);
+        content = new FrameLayout(this);
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        View sep = new View(this);
+        sep.setBackgroundColor(p.line);
+        root.addView(sep, new LinearLayout.LayoutParams(-1, dp(1)));
+        nav = new LinearLayout(this);
+        nav.setBackgroundColor(p.card);
+        root.addView(nav, new LinearLayout.LayoutParams(-1, dp(60)));
+        setContentView(root);
+
+        ActionBar ab = getActionBar();
+        if (ab != null) ab.setBackgroundDrawable(new ColorDrawable(Ui.night(this) ? 0xFF1C222B : p.primary));
+
+        swipe = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
+                if (e1 == null || tab != TAB_MONTH) return false;
+                float dx = e2.getX() - e1.getX(), dy = e2.getY() - e1.getY();
+                if (Math.abs(dx) > dp(70) && Math.abs(dx) > Math.abs(dy) * 1.5f && Math.abs(vx) > dp(150)) {
+                    shiftMonth(dx < 0 ? 1 : -1);
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        Alarms.ensureChannel(this);
+        Alarms.schedule(this);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        render();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("tab", tab);
+        out.putInt("vy", viewYear);
+        out.putInt("vm", viewMonth);
+        out.putInt("hy", holYear);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (swipe != null && tab == TAB_MONTH) swipe.onTouchEvent(ev);
+        return super.dispatchTouchEvent(ev);
+    }
+
+    // ---------------------------------------------------------------- menu
+
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        menu.add(0, MENU_TODAY, 0, t("ዛሬ", "Today")).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+        menu.add(0, MENU_GEEZ, 1, t("የግዕዝ ቁጥሮች", "Ge'ez numerals")).setCheckable(true).setChecked(Ui.geez(this));
+        menu.add(0, MENU_WEEK, 2, t("ሳምንቱ በእሑድ ይጀምር", "Week starts on Sunday")).setCheckable(true).setChecked(Ui.weekStart(this) == 7);
+        menu.add(0, MENU_LANG, 3, Ui.amharic(this) ? "English" : "አማርኛ");
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(MenuItem item) {
+        switch (item.getItemId()) {
+            case MENU_TODAY:
+                EthDate t = EthDate.today();
+                viewYear = t.year;
+                viewMonth = t.month;
+                holYear = t.year;
+                convE = t;
+                convG = LocalDate.now();
+                tab = tab == TAB_REMINDERS ? TAB_MONTH : tab;
+                break;
+            case MENU_GEEZ:
+                Ui.setGeez(this, !Ui.geez(this));
+                break;
+            case MENU_WEEK:
+                Ui.setWeekStart(this, Ui.weekStart(this) == 7 ? 1 : 7);
+                break;
+            case MENU_LANG:
+                Ui.setAmharic(this, !Ui.amharic(this));
+                Alarms.ensureChannel(this);
+                break;
+            default:
+                return super.onOptionsItemSelected(item);
+        }
+        invalidateOptionsMenu();
+        render();
+        return true;
+    }
+
+    // ---------------------------------------------------------------- frame
+
+    private void render() {
+        setTitle(t("ቀን", "Qen") + " · " + EthDate.today().format(Ui.geez(this)));
+        renderNav();
+        content.removeAllViews();
+        switch (tab) {
+            case TAB_CONVERT: content.addView(renderConvert()); break;
+            case TAB_HOLIDAYS: content.addView(renderHolidays()); break;
+            case TAB_REMINDERS: content.addView(renderReminders()); break;
+            default: content.addView(renderMonth());
+        }
+    }
+
+    private void renderNav() {
+        nav.removeAllViews();
+        String[][] labels = {{"▦", t("ወር", "Month")}, {"⇄", t("መቀየሪያ", "Convert")},
+                {"✦", t("በዓላት", "Holidays")}, {"⏰", t("ማስታወሻ", "Reminders")}};
+        for (int i = 0; i < labels.length; i++) {
+            final int k = i;
+            boolean on = k == tab;
+            LinearLayout b = new LinearLayout(this);
+            b.setOrientation(LinearLayout.VERTICAL);
+            b.setGravity(Gravity.CENTER);
+            TextView icon = tv(labels[i][0], 18, on ? p.primary : p.muted, false);
+            icon.setGravity(Gravity.CENTER);
+            TextView name = tv(labels[i][1], 12, on ? p.primary : p.muted, on);
+            name.setGravity(Gravity.CENTER);
+            b.addView(icon);
+            b.addView(name);
+            b.setOnClickListener(v -> { tab = k; render(); });
+            nav.addView(b, new LinearLayout.LayoutParams(0, -1, 1));
+        }
+    }
+
+    private void shiftMonth(int by) {
+        viewMonth += by;
+        if (viewMonth > 13) { viewMonth = 1; viewYear++; }
+        if (viewMonth < 1) { viewMonth = 13; viewYear--; }
+        render();
+    }
+
+    // ---------------------------------------------------------------- month
+
+    private View renderMonth() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout col = column();
+        col.setPadding(dp(10), dp(8), dp(10), dp(16));
+        sv.addView(col);
+
+        // Header: ‹ month year ›
+        LocalDate first = EthDate.toGregorian(viewYear, viewMonth, 1);
+        int days = EthDate.daysInMonth(viewYear, viewMonth);
+        LocalDate last = first.plusDays(days - 1);
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(arrow("‹", v -> shiftMonth(-1)));
+        LinearLayout titles = column();
+        titles.setGravity(Gravity.CENTER);
+        TextView title = tv(EthDate.MONTHS_AM[viewMonth - 1] + " " + Ui.num(this, viewYear), 24, p.text, true);
+        title.setGravity(Gravity.CENTER);
+        String range = gMonth(first) + (first.getMonth() == last.getMonth() ? "" : " – " + gMonth(last));
+        TextView sub = tv((Ui.amharic(this) ? "" : EthDate.MONTHS_EN[viewMonth - 1] + " · ") + range, 13, p.muted, false);
+        sub.setGravity(Gravity.CENTER);
+        titles.addView(title);
+        titles.addView(sub);
+        head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        head.addView(arrow("›", v -> shiftMonth(1)));
+        col.addView(head);
+
+        // Weekday names
+        int ws = Ui.weekStart(this);
+        LinearLayout wk = new LinearLayout(this);
+        wk.setPadding(0, dp(10), 0, dp(4));
+        for (int i = 0; i < 7; i++) {
+            DayOfWeek d = DayOfWeek.of((ws - 1 + i) % 7 + 1);
+            TextView w = tv(Ui.amharic(this) ? EthDate.dayNameShort(d) : d.getDisplayName(TextStyle.SHORT, Locale.ENGLISH),
+                    12, d == DayOfWeek.SUNDAY ? p.red : p.muted, true);
+            w.setGravity(Gravity.CENTER);
+            wk.addView(w, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        col.addView(wk);
+
+        // What happens this month
+        Map<LocalDate, List<Holidays.Event>> ev = new HashMap<>();
+        for (Holidays.Event e : Holidays.forYear(viewYear)) {
+            if (!e.date.isBefore(first) && !e.date.isAfter(last)) {
+                List<Holidays.Event> l = ev.get(e.date);
+                if (l == null) ev.put(e.date, l = new ArrayList<>());
+                l.add(e);
+            }
+        }
+        List<Reminder> rems = Alarms.load(this);
+        Set<LocalDate> remDays = new HashSet<>();
+        for (Reminder r : rems) remDays.addAll(r.occurrences(first, last));
+
+        // Grid
+        LocalDate today = LocalDate.now();
+        int offset = (first.getDayOfWeek().getValue() - ws + 7) % 7;
+        int rows = (offset + days + 6) / 7;
+        for (int r = 0; r < rows; r++) {
+            LinearLayout row = new LinearLayout(this);
+            for (int c = 0; c < 7; c++) {
+                int dayNum = r * 7 + c - offset + 1;
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(58), 1);
+                lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+                if (dayNum < 1 || dayNum > days) {
+                    row.addView(new View(this), lp);
+                    continue;
+                }
+                LocalDate g = first.plusDays(dayNum - 1);
+                row.addView(dayCell(dayNum, g, today, ev.get(g), remDays.contains(g)), lp);
+            }
+            col.addView(row);
+        }
+
+        col.addView(legend());
+
+        // List of the month's holidays, fasts and reminders
+        List<Object[]> items = new ArrayList<>();
+        for (Map.Entry<LocalDate, List<Holidays.Event>> e : ev.entrySet())
+            for (Holidays.Event h : e.getValue()) items.add(new Object[]{e.getKey(), h});
+        for (Reminder r : rems)
+            for (LocalDate d : r.occurrences(first, last)) items.add(new Object[]{d, r});
+        items.sort((a, b) -> ((LocalDate) a[0]).compareTo((LocalDate) b[0]));
+        if (!items.isEmpty()) {
+            col.addView(sectionTitle(t("በዚህ ወር", "This month")));
+            LinearLayout card = card();
+            for (Object[] it : items) {
+                LocalDate d = (LocalDate) it[0];
+                if (it[1] instanceof Holidays.Event) {
+                    Holidays.Event h = (Holidays.Event) it[1];
+                    card.addView(eventRow(h, false));
+                } else {
+                    Reminder r = (Reminder) it[1];
+                    View row = listRow(p.accent, "⏰ " + label(r),
+                            dayLabel(d) + " · " + Ui.time(r.hour, r.minute));
+                    row.setOnClickListener(v -> editReminder(r, null));
+                    card.addView(row);
+                }
+            }
+            col.addView(card);
+        }
+        return sv;
+    }
+
+    private View dayCell(int dayNum, LocalDate g, LocalDate today, List<Holidays.Event> events, boolean hasReminder) {
+        LinearLayout cell = column();
+        cell.setGravity(Gravity.CENTER);
+        boolean isToday = g.equals(today);
+        boolean isPublic = false, isFeast = false;
+        if (events != null) for (Holidays.Event e : events) {
+            if (e.kind == Holidays.PUBLIC) isPublic = true;
+            else if (e.kind == Holidays.RELIGIOUS) isFeast = true;
+        }
+        String[] fast = Holidays.fast(g);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(10));
+        if (isToday) bg.setColor(p.primary);
+        else if (fast != null) bg.setColor(p.fastBg);
+        else bg.setColor(0x00000000);
+        if (isPublic && !isToday) bg.setStroke(dp(1), p.red);
+        cell.setBackground(bg);
+
+        int big = isToday ? p.onPrimary
+                : isPublic || g.getDayOfWeek() == DayOfWeek.SUNDAY ? p.red
+                : isFeast ? p.feast : p.text;
+        TextView n = tv(Ui.num(this, dayNum), 18, big, isPublic || isToday);
+        n.setGravity(Gravity.CENTER);
+        String small = (g.getDayOfMonth() == 1 || dayNum == 1)
+                ? g.getMonth().getDisplayName(TextStyle.SHORT, Locale.ENGLISH) + " " + g.getDayOfMonth()
+                : String.valueOf(g.getDayOfMonth());
+        TextView s = tv(small, 10, isToday ? p.onPrimary : p.muted, false);
+        s.setGravity(Gravity.CENTER);
+        cell.addView(n);
+        cell.addView(s);
+        if (hasReminder) {
+            TextView dot = tv("●", 7, isToday ? p.onPrimary : p.accent, false);
+            dot.setGravity(Gravity.CENTER);
+            cell.addView(dot);
+        }
+        cell.setOnClickListener(v -> showDay(g));
+        return cell;
+    }
+
+    private View legend() {
+        LinearLayout l = new LinearLayout(this);
+        l.setGravity(Gravity.CENTER);
+        l.setPadding(0, dp(8), 0, dp(4));
+        l.addView(legendItem(p.red, true, t("በዓል (ዕረፍት)", "Holiday")));
+        l.addView(legendItem(p.fastBg, false, t("ጾም", "Fasting day")));
+        l.addView(legendItem(p.accent, false, t("ማስታወሻ", "Reminder")));
+        return l;
+    }
+
+    private View legendItem(int color, boolean outline, String text) {
+        LinearLayout l = new LinearLayout(this);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        l.setPadding(dp(8), 0, dp(8), 0);
+        View sw = new View(this);
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(3));
+        if (outline) g.setStroke(dp(1), color); else g.setColor(color);
+        sw.setBackground(g);
+        l.addView(sw, new LinearLayout.LayoutParams(dp(12), dp(12)));
+        TextView t = tv(" " + text, 12, p.muted, false);
+        l.addView(t);
+        return l;
+    }
+
+    /** Everything about one day. */
+    private void showDay(LocalDate g) {
+        EthDate e = EthDate.of(g);
+        LinearLayout col = column();
+        col.setPadding(dp(22), dp(16), dp(22), dp(4));
+        col.addView(tv(EthDate.dayName(g) + "፣ " + e.format(true), 18, p.text, true));
+        col.addView(tv(e.format(false) + "  ·  " + e.formatEn(), 13, p.muted, false));
+        col.addView(tv(Ui.gregorian(g), 15, p.text, false));
+        col.addView(tv(Ui.relative(this, g), 13, p.primary, true));
+
+        List<Holidays.Event> evs = Holidays.on(g);
+        String[] fast = Holidays.fast(g);
+        if (!evs.isEmpty() || fast != null) col.addView(spacer(10));
+        for (Holidays.Event h : evs) {
+            TextView name = tv("■ " + name(h), 15, Ui.kindColor(p, h.kind), true);
+            col.addView(name);
+            col.addView(tv("   " + Ui.kindName(this, h.kind) + (h.approx ? t("፤ ጨረቃ ሲታይ ሊቀየር ይችላል", "; may move a day with the moon sighting") : ""), 12, p.muted, false));
+        }
+        if (fast != null) col.addView(tv("◆ " + t(fast[0], fast[1]), 14, 0xFF8A63C9, false));
+
+        List<Reminder> here = new ArrayList<>();
+        for (Reminder r : Alarms.load(this)) if (!r.occurrences(g, g).isEmpty()) here.add(r);
+        if (!here.isEmpty()) col.addView(spacer(10));
+        AlertDialog[] dlg = new AlertDialog[1];
+        for (Reminder r : here) {
+            TextView rt = tv("⏰ " + label(r) + "  " + Ui.time(r.hour, r.minute), 14, p.accent, false);
+            rt.setPadding(0, dp(4), 0, dp(4));
+            rt.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); editReminder(r, null); });
+            col.addView(rt);
+        }
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(col);
+        dlg[0] = new AlertDialog.Builder(this)
+                .setView(sv)
+                .setPositiveButton(t("ማስታወሻ ጨምር", "Add reminder"), (d, w) -> editReminder(null, e))
+                .setNegativeButton(t("ዝጋ", "Close"), null)
+                .show();
+    }
+
+    // ---------------------------------------------------------------- converter
+
+    private View renderConvert() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout col = column();
+        col.setPadding(dp(12), dp(8), dp(12), dp(16));
+        sv.addView(col);
+
+        // Ethiopian → Gregorian
+        col.addView(sectionTitle(t("ከኢትዮጵያ ወደ ፈረንጅ", "Ethiopian → Gregorian")));
+        LinearLayout c1 = card();
+        LinearLayout pick1 = new LinearLayout(this);
+        NumberPicker eDay = picker(1, EthDate.daysInMonth(convE.year, convE.month), convE.day, true);
+        NumberPicker eMonth = picker(1, 13, convE.month, true);
+        eMonth.setDisplayedValues(EthDate.MONTHS_AM);
+        NumberPicker eYear = picker(MIN_YEAR, MAX_YEAR, convE.year, false);
+        pick1.addView(eDay, new LinearLayout.LayoutParams(0, -2, 1));
+        pick1.addView(eMonth, new LinearLayout.LayoutParams(0, -2, 2));
+        pick1.addView(eYear, new LinearLayout.LayoutParams(0, -2, 1));
+        c1.addView(pick1);
+        TextView r1 = tv("", 18, p.text, true);
+        TextView r1b = tv("", 13, p.muted, false);
+        c1.addView(r1);
+        c1.addView(r1b);
+        Runnable upd1 = () -> {
+            int max = EthDate.daysInMonth(eYear.getValue(), eMonth.getValue());
+            eDay.setMaxValue(max);
+            convE = new EthDate(eYear.getValue(), eMonth.getValue(), eDay.getValue());
+            LocalDate g = convE.toGregorian();
+            r1.setText(Ui.gregorian(g));
+            r1b.setText(EthDate.dayName(g) + " · " + Ui.relative(this, g) + holidayNote(g));
+        };
+        NumberPicker.OnValueChangeListener l1 = (pk, o, n) -> upd1.run();
+        eDay.setOnValueChangedListener(l1);
+        eMonth.setOnValueChangedListener(l1);
+        eYear.setOnValueChangedListener(l1);
+        upd1.run();
+        c1.addView(smallButton(t("በወሩ ላይ አሳይ", "Show in calendar"), v -> openMonth(convE.year, convE.month)));
+        col.addView(c1);
+
+        // Gregorian → Ethiopian
+        col.addView(sectionTitle(t("ከፈረንጅ ወደ ኢትዮጵያ", "Gregorian → Ethiopian")));
+        LinearLayout c2 = card();
+        LinearLayout pick2 = new LinearLayout(this);
+        NumberPicker gDay = picker(1, convG.lengthOfMonth(), convG.getDayOfMonth(), true);
+        NumberPicker gMonth = picker(1, 12, convG.getMonthValue(), true);
+        String[] gm = new String[12];
+        for (int i = 0; i < 12; i++) gm[i] = Month.of(i + 1).getDisplayName(TextStyle.FULL, Locale.ENGLISH);
+        gMonth.setDisplayedValues(gm);
+        NumberPicker gYear = picker(MIN_YEAR + 8, MAX_YEAR + 8, convG.getYear(), false);
+        pick2.addView(gDay, new LinearLayout.LayoutParams(0, -2, 1));
+        pick2.addView(gMonth, new LinearLayout.LayoutParams(0, -2, 2));
+        pick2.addView(gYear, new LinearLayout.LayoutParams(0, -2, 1));
+        c2.addView(pick2);
+        TextView r2 = tv("", 18, p.text, true);
+        TextView r2b = tv("", 15, p.text, false);
+        TextView r2c = tv("", 13, p.muted, false);
+        c2.addView(r2);
+        c2.addView(r2b);
+        c2.addView(r2c);
+        Runnable upd2 = () -> {
+            gDay.setMaxValue(YearMonth.of(gYear.getValue(), gMonth.getValue()).lengthOfMonth());
+            convG = LocalDate.of(gYear.getValue(), gMonth.getValue(), gDay.getValue());
+            EthDate e = EthDate.of(convG);
+            r2.setText(EthDate.dayName(convG) + "፣ " + e.format(false));
+            r2b.setText(e.format(true));
+            r2c.setText(e.formatEn() + " · " + Ui.relative(this, convG) + holidayNote(convG));
+        };
+        NumberPicker.OnValueChangeListener l2 = (pk, o, n) -> upd2.run();
+        gDay.setOnValueChangedListener(l2);
+        gMonth.setOnValueChangedListener(l2);
+        gYear.setOnValueChangedListener(l2);
+        upd2.run();
+        c2.addView(smallButton(t("በወሩ ላይ አሳይ", "Show in calendar"), v -> {
+            EthDate e = EthDate.of(convG);
+            openMonth(e.year, e.month);
+        }));
+        col.addView(c2);
+        return sv;
+    }
+
+    private String holidayNote(LocalDate g) {
+        StringBuilder sb = new StringBuilder();
+        for (Holidays.Event h : Holidays.on(g)) sb.append("\n■ ").append(name(h));
+        String[] f = Holidays.fast(g);
+        if (f != null) sb.append("\n◆ ").append(t(f[0], f[1]));
+        return sb.toString();
+    }
+
+    private void openMonth(int y, int m) {
+        viewYear = y;
+        viewMonth = m;
+        tab = TAB_MONTH;
+        render();
+    }
+
+    // ---------------------------------------------------------------- holidays
+
+    private View renderHolidays() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout col = column();
+        col.setPadding(dp(12), dp(8), dp(12), dp(16));
+        sv.addView(col);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(arrow("‹", v -> { holYear--; render(); }));
+        LinearLayout titles = column();
+        titles.setGravity(Gravity.CENTER);
+        TextView title = tv(t("በዓላትና አጽዋማት ", "Holidays and fasts ") + Ui.num(this, holYear), 20, p.text, true);
+        title.setGravity(Gravity.CENTER);
+        TextView sub = tv((holYear + 7) + "/" + String.valueOf(holYear + 8).substring(2), 13, p.muted, false);
+        sub.setGravity(Gravity.CENTER);
+        titles.addView(title);
+        titles.addView(sub);
+        head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        head.addView(arrow("›", v -> { holYear++; render(); }));
+        col.addView(head);
+
+        List<Holidays.Event> all = Holidays.forYear(holYear);
+        LocalDate today = LocalDate.now();
+        if (holYear == EthDate.today().year) {
+            for (Holidays.Event h : all) {
+                if (h.kind == Holidays.PUBLIC && !h.date.isBefore(today)) {
+                    LinearLayout nx = card();
+                    nx.addView(tv(t("ቀጣዩ የዕረፍት በዓል", "Next public holiday"), 12, p.muted, false));
+                    nx.addView(tv(name(h), 18, p.red, true));
+                    nx.addView(tv(dayLabel(h.date) + " · " + Ui.relative(this, h.date), 13, p.text, false));
+                    col.addView(nx);
+                    break;
+                }
+            }
+        }
+
+        int month = 0;
+        LinearLayout card = null;
+        for (Holidays.Event h : all) {
+            int m = EthDate.of(h.date).month;
+            if (m != month || card == null) {
+                month = m;
+                col.addView(sectionTitle(EthDate.MONTHS_AM[m - 1] + (Ui.amharic(this) ? "" : " (" + EthDate.MONTHS_EN[m - 1] + ")")));
+                card = card();
+                col.addView(card);
+            }
+            card.addView(eventRow(h, true));
+        }
+
+        TextView note = tv(t("~ የሙስሊም በዓላት በጨረቃ መታየት ይወሰናሉ፤ በአንድ ቀን ሊቀየሩ ይችላሉ። ተንቀሳቃሽ በዓላት በባሕረ ሐሳብ ተሰልተዋል።",
+                "~ Muslim holidays depend on the moon sighting and can move by a day. Movable feasts are computed with the Bahire Hasab."),
+                12, p.muted, false);
+        note.setPadding(dp(4), dp(12), dp(4), 0);
+        col.addView(note);
+        return sv;
+    }
+
+    private View eventRow(Holidays.Event h, boolean withRelative) {
+        String sub = dayLabel(h.date) + (withRelative ? " · " + Ui.relative(this, h.date) : "");
+        if (!Ui.amharic(this)) sub = h.am + " · " + sub;
+        View row = listRow(Ui.kindColor(p, h.kind), name(h) + (h.approx ? " ~" : ""), sub);
+        row.setOnClickListener(v -> showDay(h.date));
+        return row;
+    }
+
+    // ---------------------------------------------------------------- reminders
+
+    private View renderReminders() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout col = column();
+        col.setPadding(dp(12), dp(10), dp(12), dp(16));
+        sv.addView(col);
+
+        Button add = new Button(this);
+        add.setText(t("+ ማስታወሻ ጨምር", "+ Add reminder"));
+        add.setAllCaps(false);
+        add.setOnClickListener(v -> editReminder(null, EthDate.today()));
+        col.addView(add);
+
+        if (!Alarms.allowed(this)) {
+            LinearLayout w = card();
+            w.addView(tv(t("ማሳወቂያዎች ጠፍተዋል፤ ማስታወሻዎች አይደርሱዎትም።", "Notifications are off, so reminders won't show."), 14, p.red, true));
+            w.addView(smallButton(t("አብራ", "Turn on"), v -> askNotifications(true)));
+            col.addView(w);
+        } else if (!Alarms.canExact(this)) {
+            LinearLayout w = card();
+            w.addView(tv(t("ስልኩ ትክክለኛ ሰዓት አይፈቅድም፤ ማስታወሻዎች ጥቂት ደቂቃ ሊዘገዩ ይችላሉ።",
+                    "The phone doesn't allow exact alarms, so reminders may come a few minutes late."), 13, p.muted, false));
+            col.addView(w);
+        }
+
+        List<Reminder> list = Alarms.sorted(this);
+        if (list.isEmpty()) {
+            TextView hint = tv(t("በኢትዮጵያ ቀን የሚመጡ ማስታወሻዎች፦ ልደት በየዓመቱ (ለምሳሌ ጥቅምት ፲፪)፣ ወርኃዊ ዝክር በየወሩ (ለምሳሌ ፲፪ ሚካኤል)፣ ወይም አንድ ጊዜ።",
+                    "Reminders on Ethiopian dates: a birthday every year, a monthly commemoration (for example the 12th, Michael), or a one-off date."),
+                    14, p.muted, false);
+            hint.setPadding(dp(6), dp(16), dp(6), 0);
+            col.addView(hint);
+            return sv;
+        }
+
+        LinearLayout card = card();
+        LocalDate today = LocalDate.now();
+        for (Reminder r : list) {
+            LocalDate nx = r.next(today);
+            String sub = rule(r) + "\n" + (nx == null ? t("አልፏል", "Passed")
+                    : t("ቀጣይ፦ ", "Next: ") + dayLabel(nx) + " · " + Ui.relative(this, nx))
+                    + "\n" + Ui.time(r.hour, r.minute) + (r.dayBefore ? t(" · ከአንድ ቀን በፊትም", " · and the day before") : "");
+            View row = listRow(nx == null ? p.muted : p.accent, label(r), sub);
+            row.setOnClickListener(v -> editReminder(r, null));
+            card.addView(row);
+        }
+        col.addView(card);
+        return sv;
+    }
+
+    private String label(Reminder r) {
+        return r.title.isEmpty() ? t("ማስታወሻ", "Reminder") : r.title;
+    }
+
+    private String rule(Reminder r) {
+        switch (r.repeat) {
+            case Reminder.MONTHLY:
+                return t("በየወሩ " + Ui.num(this, r.day) + " ቀን", "Every month on day " + r.day);
+            case Reminder.YEARLY:
+                return t("በየዓመቱ " + EthDate.MONTHS_AM[r.month - 1] + " " + Ui.num(this, r.day),
+                        "Every year on " + EthDate.MONTHS_EN[r.month - 1] + " " + r.day);
+            default:
+                return t("አንድ ጊዜ", "Once");
+        }
+    }
+
+    /** Add (r == null, starting on date) or edit a reminder. */
+    private void editReminder(Reminder existing, EthDate date) {
+        final Reminder r = new Reminder();
+        if (existing != null) {
+            r.id = existing.id;
+            r.title = existing.title;
+            r.note = existing.note;
+            r.year = existing.year;
+            r.month = existing.month;
+            r.day = existing.day;
+            r.repeat = existing.repeat;
+            r.hour = existing.hour;
+            r.minute = existing.minute;
+            r.dayBefore = existing.dayBefore;
+        } else {
+            EthDate d = date != null ? date : EthDate.today();
+            r.year = d.year;
+            r.month = d.month;
+            r.day = d.day;
+        }
+
+        LinearLayout col = column();
+        col.setPadding(dp(20), dp(12), dp(20), dp(4));
+
+        EditText title = new EditText(this);
+        title.setHint(t("ርዕስ (ለምሳሌ፦ የእናቴ ልደት)", "Title (e.g. Mum's birthday)"));
+        title.setText(r.title);
+        title.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        col.addView(title);
+
+        col.addView(tv(t("ቀን (በኢትዮጵያ አቆጣጠር)", "Date (Ethiopian calendar)"), 13, p.muted, false));
+        LinearLayout pick = new LinearLayout(this);
+        NumberPicker dDay = picker(1, EthDate.daysInMonth(r.year, r.month), r.day, true);
+        NumberPicker dMonth = picker(1, 13, r.month, true);
+        dMonth.setDisplayedValues(EthDate.MONTHS_AM);
+        NumberPicker dYear = picker(MIN_YEAR, MAX_YEAR, r.year, false);
+        pick.addView(dDay, new LinearLayout.LayoutParams(0, -2, 1));
+        pick.addView(dMonth, new LinearLayout.LayoutParams(0, -2, 2));
+        pick.addView(dYear, new LinearLayout.LayoutParams(0, -2, 1));
+        col.addView(pick);
+        TextView greg = tv("", 13, p.primary, false);
+        col.addView(greg);
+
+        RadioGroup rg = new RadioGroup(this);
+        String[] reps = {t("አንድ ጊዜ", "Once"), t("በየወሩ (በዚህ ቀን)", "Every month (this day)"), t("በየዓመቱ", "Every year")};
+        for (int i = 0; i < reps.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(100 + i);
+            rb.setText(reps[i]);
+            rg.addView(rb);
+        }
+        rg.check(100 + r.repeat);
+        col.addView(rg);
+
+        Runnable upd = () -> {
+            dDay.setMaxValue(EthDate.daysInMonth(dYear.getValue(), dMonth.getValue()));
+            LocalDate g = EthDate.toGregorian(dYear.getValue(), dMonth.getValue(), dDay.getValue());
+            greg.setText("= " + Ui.gregorian(g));
+        };
+        NumberPicker.OnValueChangeListener l = (pk, o, n) -> upd.run();
+        dDay.setOnValueChangedListener(l);
+        dMonth.setOnValueChangedListener(l);
+        dYear.setOnValueChangedListener(l);
+        upd.run();
+
+        Button time = new Button(this);
+        time.setAllCaps(false);
+        time.setText("⏰ " + Ui.time(r.hour, r.minute));
+        time.setOnClickListener(v -> new TimePickerDialog(this, (tp, h, m) -> {
+            r.hour = h;
+            r.minute = m;
+            time.setText("⏰ " + Ui.time(h, m));
+        }, r.hour, r.minute, true).show());
+        col.addView(time);
+
+        CheckBox before = new CheckBox(this);
+        before.setText(t("ከአንድ ቀን በፊትም አስታውሰኝ", "Also remind me the day before"));
+        before.setChecked(r.dayBefore);
+        col.addView(before);
+
+        EditText note = new EditText(this);
+        note.setHint(t("ማብራሪያ (አማራጭ)", "Note (optional)"));
+        note.setText(r.note);
+        col.addView(note);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(col);
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(existing == null ? t("አዲስ ማስታወሻ", "New reminder") : t("ማስታወሻ አስተካክል", "Edit reminder"))
+                .setView(sv)
+                .setPositiveButton(t("አስቀምጥ", "Save"), (d, w) -> {
+                    r.title = title.getText().toString().trim();
+                    r.note = note.getText().toString().trim();
+                    r.year = dYear.getValue();
+                    r.month = dMonth.getValue();
+                    r.day = dDay.getValue();
+                    r.repeat = rg.getCheckedRadioButtonId() - 100;
+                    if (r.repeat < 0 || r.repeat > 2) r.repeat = Reminder.ONCE;
+                    r.dayBefore = before.isChecked();
+                    Alarms.put(this, r);
+                    askNotifications(false);
+                    render();
+                })
+                .setNegativeButton(t("ተው", "Cancel"), null);
+        if (existing != null) {
+            b.setNeutralButton(t("ሰርዝ", "Delete"), (d, w) -> new AlertDialog.Builder(this)
+                    .setMessage(t("«" + label(existing) + "» ይሰረዝ?", "Delete \"" + label(existing) + "\"?"))
+                    .setPositiveButton(t("ሰርዝ", "Delete"), (d2, w2) -> { Alarms.delete(this, existing.id); render(); })
+                    .setNegativeButton(t("ተው", "Cancel"), null)
+                    .show());
+        }
+        b.show();
+    }
+
+    private void askNotifications(boolean openSettingsIfNeeded) {
+        if (Alarms.allowed(this)) return;
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && (!openSettingsIfNeeded || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+                    || !getSharedPreferences("settings", MODE_PRIVATE).getBoolean("askedNotify", false))) {
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("askedNotify", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+            return;
+        }
+        if (openSettingsIfNeeded) {
+            Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+            try {
+                startActivity(i);
+            } catch (Exception ex) {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+            }
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(code, perms, res);
+        if (code == REQ_NOTIFY) render();
+    }
+
+    // ---------------------------------------------------------------- small helpers
+
+    private String t(String am, String en) {
+        return Ui.t(this, am, en);
+    }
+
+    private String name(Holidays.Event h) {
+        return Ui.amharic(this) ? h.am : h.en;
+    }
+
+    /** "ሐሙስ፣ ጥር 11, 2019 · 19 Jan 2027" */
+    private String dayLabel(LocalDate d) {
+        EthDate e = EthDate.of(d);
+        String eth = EthDate.MONTHS_AM[e.month - 1] + " " + Ui.num(this, e.day);
+        return EthDate.dayName(d) + "፣ " + eth + " · " + Ui.gregorianShort(d);
+    }
+
+    private String gMonth(LocalDate d) {
+        return d.getMonth().getDisplayName(TextStyle.FULL, Locale.ENGLISH) + " " + d.getYear();
+    }
+
+    private int dp(float v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    private LinearLayout column() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    private TextView tv(String s, float sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    private View spacer(int h) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(1, dp(h)));
+        return v;
+    }
+
+    private TextView sectionTitle(String s) {
+        TextView t = tv(s, 14, p.muted, true);
+        t.setPadding(dp(6), dp(16), dp(6), dp(6));
+        return t;
+    }
+
+    private LinearLayout card() {
+        LinearLayout c = column();
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(p.card);
+        g.setCornerRadius(dp(14));
+        g.setStroke(dp(1), p.line);
+        c.setBackground(g);
+        c.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(6), 0, 0);
+        c.setLayoutParams(lp);
+        return c;
+    }
+
+    private View listRow(int barColor, String title, String sub) {
+        LinearLayout row = new LinearLayout(this);
+        row.setPadding(0, dp(8), 0, dp(8));
+        View bar = new View(this);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(barColor);
+        g.setCornerRadius(dp(2));
+        bar.setBackground(g);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(4), -1);
+        blp.setMargins(0, 0, dp(12), 0);
+        row.addView(bar, blp);
+        LinearLayout texts = column();
+        texts.addView(tv(title, 15, p.text, true));
+        texts.addView(tv(sub, 13, p.muted, false));
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+        return row;
+    }
+
+    private TextView arrow(String s, View.OnClickListener l) {
+        TextView a = tv(s, 30, p.primary, false);
+        a.setGravity(Gravity.CENTER);
+        a.setPadding(dp(14), 0, dp(14), dp(4));
+        a.setOnClickListener(l);
+        return a;
+    }
+
+    private Button smallButton(String s, View.OnClickListener l) {
+        Button b = new Button(this, null, android.R.attr.borderlessButtonStyle);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextColor(p.primary);
+        b.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.gravity = Gravity.END;
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private NumberPicker picker(int min, int max, int value, boolean wrap) {
+        NumberPicker n = new NumberPicker(this);
+        n.setMinValue(min);
+        n.setMaxValue(max);
+        n.setValue(Math.max(min, Math.min(max, value)));
+        n.setWrapSelectorWheel(wrap);
+        n.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        return n;
+    }
+}
