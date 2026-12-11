@@ -130,7 +130,7 @@ public final class Today {
         String text = Ui.gregorian(d) + (n.isEmpty() ? "" : "\n" + n);
         Intent open = new Intent(c, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         Notification notif = new Notification.Builder(c, CHANNEL)
-                .setSmallIcon(dayIcon(c, Ui.num(c, e.day)))
+                .setSmallIcon(dayIcon(c, e.monthAm().substring(0, Math.min(2, e.monthAm().length())), Ui.num(c, e.day)))
                 .setContentTitle(ethLine(c, d))
                 .setContentText(Ui.gregorian(d) + (n.isEmpty() ? "" : " · " + n))
                 .setStyle(new Notification.BigTextStyle().bigText(text))
@@ -146,8 +146,8 @@ public final class Today {
         }
     }
 
-    /** The day number drawn as the status-bar icon. */
-    private static Icon dayIcon(Context c, String s) {
+    /** Status-bar icon: first two letters of the month on top, the day number below (e.g. ታኅ over ፪). */
+    private static Icon dayIcon(Context c, String month, String day) {
         int size = (int) (24 * c.getResources().getDisplayMetrics().density);
         Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(b);
@@ -155,16 +155,22 @@ public final class Today {
         p.setColor(Color.WHITE);
         p.setTypeface(Typeface.DEFAULT_BOLD);
         p.setTextAlign(Paint.Align.CENTER);
-        float ts = size * 0.95f;
+        // Top 42%: month; bottom 58%: day
+        drawFit(cv, p, month, 0, size * 0.42f, size);
+        drawFit(cv, p, day, size * 0.44f, size, size);
+        return Icon.createWithBitmap(b);
+    }
+
+    /** Draw s centred in the band top..bottom, as large as fits the width. */
+    private static void drawFit(Canvas cv, Paint p, String s, float top, float bottom, int width) {
+        float h = bottom - top;
+        float ts = h * 1.3f;
         p.setTextSize(ts);
         Rect r = new Rect();
         p.getTextBounds(s, 0, s.length(), r);
-        float scale = Math.min(size * 0.98f / Math.max(1, r.width()), size * 0.9f / Math.max(1, r.height()));
-        if (scale < 1f) {
-            p.setTextSize(ts * scale);
-            p.getTextBounds(s, 0, s.length(), r);
-        }
-        cv.drawText(s, size / 2f, size / 2f - r.exactCenterY(), p);
-        return Icon.createWithBitmap(b);
+        float scale = Math.min(width * 0.98f / Math.max(1, r.width()), h * 0.98f / Math.max(1, r.height()));
+        p.setTextSize(ts * scale);
+        p.getTextBounds(s, 0, s.length(), r);
+        cv.drawText(s, width / 2f, (top + bottom) / 2f - r.exactCenterY(), p);
     }
 }
