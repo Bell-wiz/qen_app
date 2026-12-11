@@ -52,7 +52,7 @@ import java.util.Set;
 
 public class MainActivity extends Activity {
     private static final int TAB_MONTH = 0, TAB_CONVERT = 1, TAB_HOLIDAYS = 2, TAB_REMINDERS = 3;
-    private static final int MENU_TODAY = 1, MENU_GEEZ = 2, MENU_WEEK = 3, MENU_LANG = 4, MENU_GCAL = 5, MENU_STATUS = 6;
+    private static final int MENU_TODAY = 1, MENU_GEEZ = 2, MENU_WEEK = 3, MENU_LANG = 4, MENU_GCAL = 5, MENU_STATUS = 6, MENU_CALS = 7;
     private static final int REQ_NOTIFY = 7, REQ_CAL = 8;
     private static final int MIN_YEAR = 1800, MAX_YEAR = 2200;
 
@@ -147,6 +147,7 @@ public class MainActivity extends Activity {
         menu.add(0, MENU_GEEZ, 1, t("የግዕዝ ቁጥሮች", "Ge'ez numerals")).setCheckable(true).setChecked(Ui.geez(this));
         menu.add(0, MENU_WEEK, 2, t("ሳምንቱ በእሑድ ይጀምር", "Week starts on Sunday")).setCheckable(true).setChecked(Ui.weekStart(this) == 7);
         menu.add(0, MENU_GCAL, 3, t("የGoogle ቀን መቁጠሪያ ክስተቶች", "Google Calendar events")).setCheckable(true).setChecked(GCal.on(this));
+        if (GCal.on(this)) menu.add(0, MENU_CALS, 3, t("የትኞቹ ቀን መቁጠሪያዎች", "Choose calendars"));
         menu.add(0, MENU_STATUS, 4, t("ቀኑን በስልኩ ላይኛው መስመር አሳይ", "Date in status bar")).setCheckable(true).setChecked(Today.statusBar(this) && Alarms.allowed(this));
         menu.add(0, MENU_LANG, 5, Ui.amharic(this) ? "English" : "አማርኛ");
         return true;
@@ -174,6 +175,9 @@ public class MainActivity extends Activity {
                 if (GCal.on(this)) GCal.setWanted(this, false);
                 else turnOnGCal();
                 break;
+            case MENU_CALS:
+                chooseCalendars();
+                return true;
             case MENU_STATUS:
                 boolean st = !(Today.statusBar(this) && Alarms.allowed(this));
                 Today.setStatusBar(this, st);
@@ -432,6 +436,42 @@ public class MainActivity extends Activity {
         btns.addView(smallButton(t("አብራ", "Turn on"), v -> turnOnGCal()));
         c.addView(btns);
         return c;
+    }
+
+    /** Tick the calendars to show; e.g. turn off a holiday calendar that repeats ቀን's own holidays. */
+    private void chooseCalendars() {
+        List<GCal.Cal> cals = GCal.calendars(this);
+        if (cals.isEmpty()) {
+            Toast.makeText(this, t("ምንም ቀን መቁጠሪያ አልተገኘም", "No calendars found"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Set<Long> hide = GCal.hidden(this);
+        CharSequence[] names = new CharSequence[cals.size()];
+        boolean[] on = new boolean[cals.size()];
+        for (int i = 0; i < cals.size(); i++) {
+            GCal.Cal k = cals.get(i);
+            SpannableStringBuilder sb = new SpannableStringBuilder();
+            dot(sb, k.color);
+            sb.append(" ").append(k.name);
+            if (!k.account.isEmpty() && !k.account.equals(k.name)) {
+                int st = sb.length();
+                sb.append("\n   ").append(k.account);
+                sb.setSpan(new ForegroundColorSpan(p.muted), st, sb.length(), 0);
+            }
+            names[i] = sb;
+            on[i] = !hide.contains(k.id);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(t("የሚታዩ ቀን መቁጠሪያዎች", "Calendars to show"))
+                .setMultiChoiceItems(names, on, (d, i, checked) -> on[i] = checked)
+                .setPositiveButton(t("አስቀምጥ", "Save"), (d, w) -> {
+                    Set<Long> h = new HashSet<>();
+                    for (int i = 0; i < cals.size(); i++) if (!on[i]) h.add(cals.get(i).id);
+                    GCal.setHidden(this, h);
+                    render();
+                })
+                .setNegativeButton(t("ተው", "Cancel"), null)
+                .show();
     }
 
     private void turnOnGCal() {

@@ -17,6 +17,8 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 
@@ -50,6 +52,56 @@ public final class GCal {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("gcal", v).apply();
     }
 
+    /** A calendar synced on the phone. */
+    public static final class Cal {
+        public long id;
+        public String name, account;
+        public int color;
+    }
+
+    /** Calendars the user switched off in ቀን. */
+    public static Set<Long> hidden(Context c) {
+        Set<Long> out = new HashSet<>();
+        String s = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("gcalHidden", "");
+        for (String p : s.split(",")) {
+            try { if (!p.isEmpty()) out.add(Long.parseLong(p)); } catch (NumberFormatException ignored) {}
+        }
+        return out;
+    }
+
+    public static void setHidden(Context c, Set<Long> ids) {
+        StringBuilder sb = new StringBuilder();
+        for (Long id : ids) { if (sb.length() > 0) sb.append(','); sb.append(id); }
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("gcalHidden", sb.toString()).apply();
+    }
+
+    /** Calendars shown in the phone's calendar app, by account. */
+    public static List<Cal> calendars(Context c) {
+        List<Cal> out = new ArrayList<>();
+        if (!permitted(c)) return out;
+        String[] cols = {
+                CalendarContract.Calendars._ID,
+                CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
+                CalendarContract.Calendars.ACCOUNT_NAME,
+                CalendarContract.Calendars.CALENDAR_COLOR,
+        };
+        try (Cursor cur = c.getContentResolver().query(CalendarContract.Calendars.CONTENT_URI, cols,
+                CalendarContract.Calendars.VISIBLE + "=1", null,
+                CalendarContract.Calendars.ACCOUNT_NAME + "," + CalendarContract.Calendars.CALENDAR_DISPLAY_NAME)) {
+            if (cur == null) return out;
+            while (cur.moveToNext()) {
+                Cal k = new Cal();
+                k.id = cur.getLong(0);
+                k.name = cur.isNull(1) ? "" : cur.getString(1);
+                k.account = cur.isNull(2) ? "" : cur.getString(2);
+                k.color = cur.isNull(3) ? 0xFF33B679 : (cur.getInt(3) | 0xFF000000);
+                out.add(k);
+            }
+        } catch (SecurityException | IllegalArgumentException ignored) {
+        }
+        return out;
+    }
+
     public static boolean permitted(Context c) {
         return c.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED;
     }
@@ -70,11 +122,20 @@ public final class GCal {
                 CalendarContract.Instances.EVENT_LOCATION,
                 CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
                 CalendarContract.Instances.DISPLAY_COLOR,
+                CalendarContract.Instances.CALENDAR_ID,
+                CalendarContract.Instances.VISIBLE,
         };
+        Set<Long> hide = hidden(c);
+        Set<String> seen = new HashSet<>();
         ContentResolver cr = c.getContentResolver();
         try (Cursor cur = CalendarContract.Instances.query(cr, cols, from, to)) {
             if (cur == null) return out;
             while (cur.moveToNext()) {
+                if (hide.contains(cur.getLong(8)) || cur.getInt(9) == 0) continue;
+                // The same event can come from two calendars (shared calendars, an account synced twice): show it once.
+                String key = (cur.isNull(1) ? "" : cur.getString(1).trim().toLowerCase(java.util.Locale.ROOT))
+                        + "|" + cur.getLong(2) + "|" + cur.getLong(3) + "|" + cur.getInt(4);
+                if (!seen.add(key)) continue;
                 Ev e = new Ev();
                 e.id = cur.getLong(0);
                 e.title = cur.isNull(1) ? "" : cur.getString(1);
