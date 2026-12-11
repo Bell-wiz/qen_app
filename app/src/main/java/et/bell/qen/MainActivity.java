@@ -15,6 +15,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
@@ -33,6 +35,7 @@ import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -49,8 +52,8 @@ import java.util.Set;
 
 public class MainActivity extends Activity {
     private static final int TAB_MONTH = 0, TAB_CONVERT = 1, TAB_HOLIDAYS = 2, TAB_REMINDERS = 3;
-    private static final int MENU_TODAY = 1, MENU_GEEZ = 2, MENU_WEEK = 3, MENU_LANG = 4;
-    private static final int REQ_NOTIFY = 7;
+    private static final int MENU_TODAY = 1, MENU_GEEZ = 2, MENU_WEEK = 3, MENU_LANG = 4, MENU_GCAL = 5;
+    private static final int REQ_NOTIFY = 7, REQ_CAL = 8;
     private static final int MIN_YEAR = 1800, MAX_YEAR = 2200;
 
     private Ui.Palette p;
@@ -142,7 +145,8 @@ public class MainActivity extends Activity {
         menu.add(0, MENU_TODAY, 0, t("ዛሬ", "Today")).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
         menu.add(0, MENU_GEEZ, 1, t("የግዕዝ ቁጥሮች", "Ge'ez numerals")).setCheckable(true).setChecked(Ui.geez(this));
         menu.add(0, MENU_WEEK, 2, t("ሳምንቱ በእሑድ ይጀምር", "Week starts on Sunday")).setCheckable(true).setChecked(Ui.weekStart(this) == 7);
-        menu.add(0, MENU_LANG, 3, Ui.amharic(this) ? "English" : "አማርኛ");
+        menu.add(0, MENU_GCAL, 3, t("የGoogle ቀን መቁጠሪያ ክስተቶች", "Google Calendar events")).setCheckable(true).setChecked(GCal.on(this));
+        menu.add(0, MENU_LANG, 4, Ui.amharic(this) ? "English" : "አማርኛ");
         return true;
     }
 
@@ -163,6 +167,10 @@ public class MainActivity extends Activity {
                 break;
             case MENU_WEEK:
                 Ui.setWeekStart(this, Ui.weekStart(this) == 7 ? 1 : 7);
+                break;
+            case MENU_GCAL:
+                if (GCal.on(this)) GCal.setWanted(this, false);
+                else turnOnGCal();
                 break;
             case MENU_LANG:
                 Ui.setAmharic(this, !Ui.amharic(this));
@@ -271,6 +279,7 @@ public class MainActivity extends Activity {
         List<Reminder> rems = Alarms.load(this);
         Set<LocalDate> remDays = new HashSet<>();
         for (Reminder r : rems) remDays.addAll(r.occurrences(first, last));
+        Map<LocalDate, List<GCal.Ev>> gcal = GCal.between(this, first, last);
 
         // Grid
         LocalDate today = LocalDate.now();
@@ -287,12 +296,14 @@ public class MainActivity extends Activity {
                     continue;
                 }
                 LocalDate g = first.plusDays(dayNum - 1);
-                row.addView(dayCell(dayNum, g, today, ev.get(g), remDays.contains(g)), lp);
+                row.addView(dayCell(dayNum, g, today, ev.get(g), remDays.contains(g), gcal.get(g)), lp);
             }
             col.addView(row);
         }
 
         col.addView(legend());
+        View hint = gcalHint();
+        if (hint != null) col.addView(hint);
 
         // List of the month's holidays, fasts and reminders
         List<Object[]> items = new ArrayList<>();
@@ -300,6 +311,12 @@ public class MainActivity extends Activity {
             for (Holidays.Event h : e.getValue()) items.add(new Object[]{e.getKey(), h});
         for (Reminder r : rems)
             for (LocalDate d : r.occurrences(first, last)) items.add(new Object[]{d, r});
+        Set<Long> seen = new HashSet<>();
+        for (LocalDate d = first; !d.isAfter(last); d = d.plusDays(1)) {
+            List<GCal.Ev> l = gcal.get(d);
+            if (l == null) continue;
+            for (GCal.Ev e : l) if (seen.add(e.id * 31 + e.begin)) items.add(new Object[]{d, e});
+        }
         items.sort((a, b) -> ((LocalDate) a[0]).compareTo((LocalDate) b[0]));
         if (!items.isEmpty()) {
             col.addView(sectionTitle(t("በዚህ ወር", "This month")));
@@ -309,6 +326,9 @@ public class MainActivity extends Activity {
                 if (it[1] instanceof Holidays.Event) {
                     Holidays.Event h = (Holidays.Event) it[1];
                     card.addView(eventRow(h, false));
+                } else if (it[1] instanceof GCal.Ev) {
+                    GCal.Ev g = (GCal.Ev) it[1];
+                    card.addView(gcalRow(g, dayLabel(d) + " · " + GCal.when(this, g)));
                 } else {
                     Reminder r = (Reminder) it[1];
                     View row = listRow(p.accent, "⏰ " + label(r),
@@ -322,7 +342,7 @@ public class MainActivity extends Activity {
         return sv;
     }
 
-    private View dayCell(int dayNum, LocalDate g, LocalDate today, List<Holidays.Event> events, boolean hasReminder) {
+    private View dayCell(int dayNum, LocalDate g, LocalDate today, List<Holidays.Event> events, boolean hasReminder, List<GCal.Ev> gevents) {
         LinearLayout cell = column();
         cell.setGravity(Gravity.CENTER);
         boolean isToday = g.equals(today);
@@ -353,13 +373,74 @@ public class MainActivity extends Activity {
         s.setGravity(Gravity.CENTER);
         cell.addView(n);
         cell.addView(s);
-        if (hasReminder) {
-            TextView dot = tv("●", 7, isToday ? p.onPrimary : p.accent, false);
-            dot.setGravity(Gravity.CENTER);
-            cell.addView(dot);
+        if (hasReminder || gevents != null) {
+            SpannableStringBuilder dots = new SpannableStringBuilder();
+            if (hasReminder) dot(dots, isToday ? p.onPrimary : p.accent);
+            if (gevents != null) {
+                Set<Integer> colors = new HashSet<>();
+                for (GCal.Ev e : gevents) if (colors.size() < 3 && colors.add(e.color)) dot(dots, isToday ? p.onPrimary : e.color);
+            }
+            TextView dt = tv("", 7, p.muted, false);
+            dt.setText(dots);
+            dt.setGravity(Gravity.CENTER);
+            cell.addView(dt);
         }
         cell.setOnClickListener(v -> showDay(g));
         return cell;
+    }
+
+    private static void dot(SpannableStringBuilder sb, int color) {
+        int st = sb.length();
+        sb.append("●");
+        sb.setSpan(new ForegroundColorSpan(color), st, sb.length(), 0);
+    }
+
+    private View gcalRow(GCal.Ev e, String sub) {
+        String where = e.where.isEmpty() ? "" : "\n" + e.where;
+        View row = listRow(e.color, e.title.isEmpty() ? t("(ርዕስ የለውም)", "(No title)") : e.title, sub + where);
+        row.setOnClickListener(v -> {
+            try { startActivity(GCal.open(e)); } catch (Exception ex) {
+                Toast.makeText(this, t("የቀን መቁጠሪያ መተግበሪያ አልተገኘም", "No calendar app found"), Toast.LENGTH_SHORT).show();
+            }
+        });
+        return row;
+    }
+
+    /** Offer to show Google Calendar events, or to allow access if it was turned on but not allowed. */
+    private View gcalHint() {
+        if (GCal.on(this)) return null;
+        boolean wanted = GCal.wanted(this);
+        if (!wanted && getSharedPreferences("settings", MODE_PRIVATE).getBoolean("gcalHintDone", false)) return null;
+        LinearLayout c = card();
+        c.addView(tv(wanted ? t("የቀን መቁጠሪያ ፈቃድ ያስፈልጋል", "Calendar access is needed")
+                : t("የGoogle ቀን መቁጠሪያ ክስተቶችዎን እዚህ ይዩ?", "Show your Google Calendar events here?"), 15, p.text, true));
+        c.addView(tv(t("ቀን ክስተቶቹን ያነባል ብቻ፤ ምንም አይቀይርም።", "ቀን only reads them; it never changes your calendar."), 13, p.muted, false));
+        LinearLayout btns = new LinearLayout(this);
+        btns.setGravity(Gravity.END);
+        if (!wanted) btns.addView(smallButton(t("አሁን አይደለም", "Not now"), v -> {
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("gcalHintDone", true).apply();
+            render();
+        }));
+        btns.addView(smallButton(t("አብራ", "Turn on"), v -> turnOnGCal()));
+        c.addView(btns);
+        return c;
+    }
+
+    private void turnOnGCal() {
+        GCal.setWanted(this, true);
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("gcalHintDone", true).apply();
+        if (GCal.permitted(this)) {
+            invalidateOptionsMenu();
+            render();
+            return;
+        }
+        if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("askedCal", false)
+                || shouldShowRequestPermissionRationale(Manifest.permission.READ_CALENDAR)) {
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("askedCal", true).apply();
+            requestPermissions(new String[]{Manifest.permission.READ_CALENDAR}, REQ_CAL);
+        } else {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+        }
     }
 
     private View legend() {
@@ -407,6 +488,13 @@ public class MainActivity extends Activity {
         }
         if (fast != null) col.addView(tv("◆ " + t(fast[0], fast[1]), 14, 0xFF8A63C9, false));
 
+        Map<LocalDate, List<GCal.Ev>> gday = GCal.between(this, g, g);
+        List<GCal.Ev> gl = gday.get(g);
+        if (gl != null) {
+            col.addView(spacer(10));
+            for (GCal.Ev ge : gl) col.addView(gcalRow(ge, GCal.when(this, ge) + (ge.calendar.isEmpty() ? "" : " · " + ge.calendar)));
+        }
+
         List<Reminder> here = new ArrayList<>();
         for (Reminder r : Alarms.load(this)) if (!r.occurrences(g, g).isEmpty()) here.add(r);
         if (!here.isEmpty()) col.addView(spacer(10));
@@ -420,11 +508,14 @@ public class MainActivity extends Activity {
 
         ScrollView sv = new ScrollView(this);
         sv.addView(col);
-        dlg[0] = new AlertDialog.Builder(this)
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setView(sv)
                 .setPositiveButton(t("ማስታወሻ ጨምር", "Add reminder"), (d, w) -> editReminder(null, e))
-                .setNegativeButton(t("ዝጋ", "Close"), null)
-                .show();
+                .setNegativeButton(t("ዝጋ", "Close"), null);
+        if (GCal.on(this)) b.setNeutralButton("Google", (d, w) -> {
+            try { startActivity(GCal.openDay(g)); } catch (Exception ignored) {}
+        });
+        dlg[0] = b.show();
     }
 
     // ---------------------------------------------------------------- converter
@@ -795,6 +886,15 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
         if (code == REQ_NOTIFY) render();
+        if (code == REQ_CAL) {
+            if (!GCal.permitted(this)) {
+                GCal.setWanted(this, false);
+                Toast.makeText(this, t("የቀን መቁጠሪያ ፈቃድ አልተሰጠም። በስልኩ መቼት ውስጥ መፍቀድ ይቻላል።",
+                        "Calendar access wasn't allowed. You can allow it in the phone's app settings."), Toast.LENGTH_LONG).show();
+            }
+            invalidateOptionsMenu();
+            render();
+        }
     }
 
     // ---------------------------------------------------------------- small helpers
