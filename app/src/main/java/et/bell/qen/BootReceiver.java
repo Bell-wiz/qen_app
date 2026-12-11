@@ -15,6 +15,7 @@ public class BootReceiver extends BroadcastReceiver {
             } catch (Throwable ignored) {
             } finally {
                 Alarms.schedule(context);
+                Today.refresh(context);
                 pr.finish();
             }
         }).start();

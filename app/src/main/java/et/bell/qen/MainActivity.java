@@ -52,7 +52,7 @@ import java.util.Set;
 
 public class MainActivity extends Activity {
     private static final int TAB_MONTH = 0, TAB_CONVERT = 1, TAB_HOLIDAYS = 2, TAB_REMINDERS = 3;
-    private static final int MENU_TODAY = 1, MENU_GEEZ = 2, MENU_WEEK = 3, MENU_LANG = 4, MENU_GCAL = 5;
+    private static final int MENU_TODAY = 1, MENU_GEEZ = 2, MENU_WEEK = 3, MENU_LANG = 4, MENU_GCAL = 5, MENU_STATUS = 6;
     private static final int REQ_NOTIFY = 7, REQ_CAL = 8;
     private static final int MIN_YEAR = 1800, MAX_YEAR = 2200;
 
@@ -121,6 +121,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         render();
+        Today.refresh(this);
     }
 
     @Override
@@ -146,7 +147,8 @@ public class MainActivity extends Activity {
         menu.add(0, MENU_GEEZ, 1, t("የግዕዝ ቁጥሮች", "Ge'ez numerals")).setCheckable(true).setChecked(Ui.geez(this));
         menu.add(0, MENU_WEEK, 2, t("ሳምንቱ በእሑድ ይጀምር", "Week starts on Sunday")).setCheckable(true).setChecked(Ui.weekStart(this) == 7);
         menu.add(0, MENU_GCAL, 3, t("የGoogle ቀን መቁጠሪያ ክስተቶች", "Google Calendar events")).setCheckable(true).setChecked(GCal.on(this));
-        menu.add(0, MENU_LANG, 4, Ui.amharic(this) ? "English" : "አማርኛ");
+        menu.add(0, MENU_STATUS, 4, t("ቀኑን በስልኩ ላይኛው መስመር አሳይ", "Date in status bar")).setCheckable(true).setChecked(Today.statusBar(this) && Alarms.allowed(this));
+        menu.add(0, MENU_LANG, 5, Ui.amharic(this) ? "English" : "አማርኛ");
         return true;
     }
 
@@ -172,6 +174,11 @@ public class MainActivity extends Activity {
                 if (GCal.on(this)) GCal.setWanted(this, false);
                 else turnOnGCal();
                 break;
+            case MENU_STATUS:
+                boolean st = !(Today.statusBar(this) && Alarms.allowed(this));
+                Today.setStatusBar(this, st);
+                if (st) askNotifications(true);
+                break;
             case MENU_LANG:
                 Ui.setAmharic(this, !Ui.amharic(this));
                 Alarms.ensureChannel(this);
@@ -181,6 +188,7 @@ public class MainActivity extends Activity {
         }
         invalidateOptionsMenu();
         render();
+        Today.refresh(this);
         return true;
     }
 
@@ -885,7 +893,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
-        if (code == REQ_NOTIFY) render();
+        if (code == REQ_NOTIFY) { render(); Today.refresh(this); invalidateOptionsMenu(); }
         if (code == REQ_CAL) {
             if (!GCal.permitted(this)) {
                 GCal.setWanted(this, false);
