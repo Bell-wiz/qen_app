@@ -52,8 +52,8 @@ import java.util.Set;
 
 public class MainActivity extends Activity {
     private static final int TAB_MONTH = 0, TAB_CONVERT = 1, TAB_HOLIDAYS = 2, TAB_REMINDERS = 3;
-    private static final int MENU_TODAY = 1, MENU_GEEZ = 2, MENU_WEEK = 3, MENU_LANG = 4, MENU_GCAL = 5, MENU_STATUS = 6, MENU_CALS = 7;
-    private static final int REQ_NOTIFY = 7, REQ_CAL = 8;
+    private static final int MENU_TODAY = 1, MENU_GEEZ = 2, MENU_WEEK = 3, MENU_LANG = 4, MENU_GCAL = 5, MENU_STATUS = 6, MENU_CALS = 7, MENU_FEEDS = 8;
+    private static final int REQ_NOTIFY = 7, REQ_CAL = 8, REQ_LOC = 9;
     private static final int MIN_YEAR = 1800, MAX_YEAR = 2200;
 
     private Ui.Palette p;
@@ -122,6 +122,16 @@ public class MainActivity extends Activity {
         super.onResume();
         render();
         Today.refresh(this);
+        refreshFeeds(false);
+    }
+
+    /** Download event feeds in the background; redraw if anything new came in. */
+    private void refreshFeeds(boolean force) {
+        if (!Feeds.on(this)) return;
+        new Thread(() -> {
+            boolean changed = Feeds.refresh(getApplicationContext(), force);
+            if (changed) runOnUiThread(() -> { if (!isFinishing()) render(); });
+        }).start();
     }
 
     @Override
@@ -148,6 +158,7 @@ public class MainActivity extends Activity {
         menu.add(0, MENU_WEEK, 2, t("ሳምንቱ በእሑድ ይጀምር", "Week starts on Sunday")).setCheckable(true).setChecked(Ui.weekStart(this) == 7);
         menu.add(0, MENU_GCAL, 3, t("የGoogle ቀን መቁጠሪያ ክስተቶች", "Google Calendar events")).setCheckable(true).setChecked(GCal.on(this));
         if (GCal.on(this)) menu.add(0, MENU_CALS, 3, t("የትኞቹ ቀን መቁጠሪያዎች", "Choose calendars"));
+        menu.add(0, MENU_FEEDS, 3, t("በአካባቢዬ ያሉ ዝግጅቶች…", "Events around me…"));
         menu.add(0, MENU_STATUS, 4, t("ቀኑን በስልኩ ላይኛው መስመር አሳይ", "Date in status bar")).setCheckable(true).setChecked(Today.statusBar(this) && Alarms.allowed(this));
         menu.add(0, MENU_LANG, 5, Ui.amharic(this) ? "English" : "አማርኛ");
         return true;
@@ -177,6 +188,9 @@ public class MainActivity extends Activity {
                 break;
             case MENU_CALS:
                 chooseCalendars();
+                return true;
+            case MENU_FEEDS:
+                if (Feeds.on(this)) manageFeeds(); else turnOnFeeds();
                 return true;
             case MENU_STATUS:
                 boolean st = !(Today.statusBar(this) && Alarms.allowed(this));
@@ -292,6 +306,7 @@ public class MainActivity extends Activity {
         Set<LocalDate> remDays = new HashSet<>();
         for (Reminder r : rems) remDays.addAll(r.occurrences(first, last));
         Map<LocalDate, List<GCal.Ev>> gcal = GCal.between(this, first, last);
+        Map<LocalDate, List<Ics.Event>> local = Feeds.between(this, first, last);
 
         // Grid
         LocalDate today = LocalDate.now();
@@ -308,7 +323,7 @@ public class MainActivity extends Activity {
                     continue;
                 }
                 LocalDate g = first.plusDays(dayNum - 1);
-                row.addView(dayCell(dayNum, g, today, ev.get(g), remDays.contains(g), gcal.get(g)), lp);
+                row.addView(dayCell(dayNum, g, today, ev.get(g), remDays.contains(g), gcal.get(g), local.get(g)), lp);
             }
             col.addView(row);
         }
@@ -316,6 +331,8 @@ public class MainActivity extends Activity {
         col.addView(legend());
         View hint = gcalHint();
         if (hint != null) col.addView(hint);
+        View fhint = feedsHint();
+        if (fhint != null) col.addView(fhint);
 
         // List of the month's holidays, fasts and reminders
         List<Object[]> items = new ArrayList<>();
@@ -329,6 +346,12 @@ public class MainActivity extends Activity {
             if (l == null) continue;
             for (GCal.Ev e : l) if (seen.add(e.id * 31 + e.begin)) items.add(new Object[]{d, e});
         }
+        Set<String> seenLocal = new HashSet<>();
+        for (LocalDate d = first; !d.isAfter(last); d = d.plusDays(1)) {
+            List<Ics.Event> l = local.get(d);
+            if (l == null) continue;
+            for (Ics.Event e : l) if (seenLocal.add(e.feed + "|" + e.uid + "|" + e.title + "|" + e.start)) items.add(new Object[]{d, e});
+        }
         items.sort((a, b) -> ((LocalDate) a[0]).compareTo((LocalDate) b[0]));
         if (!items.isEmpty()) {
             col.addView(sectionTitle(t("በዚህ ወር", "This month")));
@@ -338,6 +361,9 @@ public class MainActivity extends Activity {
                 if (it[1] instanceof Holidays.Event) {
                     Holidays.Event h = (Holidays.Event) it[1];
                     card.addView(eventRow(h, false));
+                } else if (it[1] instanceof Ics.Event) {
+                    Ics.Event le = (Ics.Event) it[1];
+                    card.addView(localRow(le, dayLabel(d) + " · " + le.when(this)));
                 } else if (it[1] instanceof GCal.Ev) {
                     GCal.Ev g = (GCal.Ev) it[1];
                     card.addView(gcalRow(g, dayLabel(d) + " · " + GCal.when(this, g)));
@@ -354,7 +380,7 @@ public class MainActivity extends Activity {
         return sv;
     }
 
-    private View dayCell(int dayNum, LocalDate g, LocalDate today, List<Holidays.Event> events, boolean hasReminder, List<GCal.Ev> gevents) {
+    private View dayCell(int dayNum, LocalDate g, LocalDate today, List<Holidays.Event> events, boolean hasReminder, List<GCal.Ev> gevents, List<Ics.Event> levents) {
         LinearLayout cell = column();
         cell.setGravity(Gravity.CENTER);
         boolean isToday = g.equals(today);
@@ -385,12 +411,17 @@ public class MainActivity extends Activity {
         s.setGravity(Gravity.CENTER);
         cell.addView(n);
         cell.addView(s);
-        if (hasReminder || gevents != null) {
+        if (hasReminder || gevents != null || levents != null) {
             SpannableStringBuilder dots = new SpannableStringBuilder();
             if (hasReminder) dot(dots, isToday ? p.onPrimary : p.accent);
             if (gevents != null) {
                 Set<Integer> colors = new HashSet<>();
                 for (GCal.Ev e : gevents) if (colors.size() < 3 && colors.add(e.color)) dot(dots, isToday ? p.onPrimary : e.color);
+            }
+            if (levents != null) {
+                int st = dots.length();
+                dots.append("◆");
+                dots.setSpan(new ForegroundColorSpan(isToday ? p.onPrimary : levents.get(0).color), st, dots.length(), 0);
             }
             TextView dt = tv("", 7, p.muted, false);
             dt.setText(dots);
@@ -416,6 +447,179 @@ public class MainActivity extends Activity {
             }
         });
         return row;
+    }
+
+    private View localRow(Ics.Event e, String sub) {
+        String where = e.where.isEmpty() ? "" : "\n" + e.where;
+        View row = listRow(e.color, "◆ " + (e.title.isEmpty() ? t("(ርዕስ የለውም)", "(No title)") : e.title), sub + where);
+        row.setOnClickListener(v -> showLocalEvent(e));
+        return row;
+    }
+
+    private void showLocalEvent(Ics.Event e) {
+        LinearLayout col = column();
+        col.setPadding(dp(22), dp(16), dp(22), dp(4));
+        col.addView(tv(e.title, 18, p.text, true));
+        EthDate et = EthDate.of(e.startDate());
+        col.addView(tv(EthDate.dayName(e.startDate()) + "፣ " + et.format(Ui.geez(this)), 14, p.text, false));
+        col.addView(tv(Ui.gregorian(e.startDate()) + "\n" + e.when(this), 13, p.muted, false));
+        if (!e.where.isEmpty()) col.addView(tv("📍 " + e.where, 14, p.text, false));
+        if (!e.description.isEmpty()) {
+            String d = e.description.length() > 800 ? e.description.substring(0, 800) + "…" : e.description;
+            TextView dv = tv(d, 13, p.muted, false);
+            dv.setPadding(0, dp(8), 0, 0);
+            col.addView(dv);
+        }
+        col.addView(tv(t("ምንጭ፦ ", "Source: ") + e.feed, 12, p.muted, false));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(col);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setView(sv)
+                .setNegativeButton(t("ዝጋ", "Close"), null)
+                .setNeutralButton(t("ማስታወሻ ጨምር", "Remind me"), (d, w) -> {
+                    Reminder r = new Reminder();
+                    r.title = e.title;
+                    r.note = e.where;
+                    EthDate sd = EthDate.of(e.startDate());
+                    r.year = sd.year; r.month = sd.month; r.day = sd.day;
+                    if (!e.allDay) { r.hour = e.start.getHour(); r.minute = e.start.getMinute(); }
+                    editReminder(r, null);
+                });
+        if (!e.url.isEmpty()) b.setPositiveButton(t("ክፈት", "Open"), (d, w) -> {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(e.url))); } catch (Exception ignored) {}
+        });
+        b.show();
+    }
+
+    /** Offer local events once. */
+    private View feedsHint() {
+        if (Feeds.on(this) || getSharedPreferences("settings", MODE_PRIVATE).getBoolean("feedsHintDone", false)) return null;
+        LinearLayout c = card();
+        c.addView(tv(t("በአካባቢዎ ያሉ ዝግጅቶችን ያሳይ?", "Show events happening around you?"), 15, p.text, true));
+        c.addView(tv(t("ከCulture Club Addis የዝግጅቶች ቀን መቁጠሪያ፤ በአዲስ አበባ ሲሆኑ ብቻ ይታያሉ።",
+                "From the Culture Club Addis events calendar; shown only while you're in Addis."), 13, p.muted, false));
+        LinearLayout btns = new LinearLayout(this);
+        btns.setGravity(Gravity.END);
+        btns.addView(smallButton(t("አሁን አይደለም", "Not now"), v -> {
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("feedsHintDone", true).apply();
+            render();
+        }));
+        btns.addView(smallButton(t("አብራ", "Turn on"), v -> turnOnFeeds()));
+        c.addView(btns);
+        return c;
+    }
+
+    private void turnOnFeeds() {
+        Feeds.setOn(this, true);
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("feedsHintDone", true).apply();
+        refreshFeeds(true);
+        if (!Feeds.locationPermitted(this)) requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC);
+        render();
+    }
+
+    /** Feeds on/off, area rule, refresh, add and remove. */
+    private void manageFeeds() {
+        List<Feeds.Feed> feeds = Feeds.list(this);
+        LinearLayout col = column();
+        col.setPadding(dp(20), dp(12), dp(20), dp(4));
+        android.location.Location here = Feeds.location(this);
+        col.addView(tv(here == null
+                ? t("አካባቢዎ አልታወቀም፤ ሁሉም ይታያሉ።", "Your location isn't known, so all feeds show.")
+                : t("አካባቢዎ ታውቋል።", "Your location is known."), 13, p.muted, false));
+        List<CheckBox> boxes = new ArrayList<>();
+        AlertDialog[] dlg = new AlertDialog[1];
+        for (Feeds.Feed f : feeds) {
+            CheckBox cb = new CheckBox(this);
+            String status;
+            if (f.fetchedMs == 0) status = t("ገና አልወረደም", "Not downloaded yet");
+            else if (!f.error.isEmpty()) status = t("ስህተት፦ ", "Error: ") + f.error;
+            else status = t("የወረደው፦ ", "Updated ") + Ui.relative(this, java.time.Instant.ofEpochMilli(f.fetchedMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate());
+            String area = Feeds.nearby(this, f) ? t("በአካባቢዎ", "in your area") : t("ከአካባቢዎ ውጭ", "outside your area");
+            SpannableStringBuilder sb = new SpannableStringBuilder();
+            dot(sb, f.color);
+            sb.append(" ").append(f.name);
+            int st = sb.length();
+            sb.append("\n").append(status).append(" · ").append(area);
+            sb.setSpan(new ForegroundColorSpan(p.muted), st, sb.length(), 0);
+            cb.setText(sb);
+            cb.setChecked(f.enabled);
+            cb.setOnLongClickListener(v -> {
+                new AlertDialog.Builder(this)
+                        .setMessage(t("«" + f.name + "» ይሰረዝ?", "Remove \"" + f.name + "\"?"))
+                        .setPositiveButton(t("ሰርዝ", "Remove"), (d, w) -> {
+                            Feeds.remove(this, f.id);
+                            if (dlg[0] != null) dlg[0].dismiss();
+                            render();
+                            manageFeeds();
+                        })
+                        .setNegativeButton(t("ተው", "Cancel"), null).show();
+                return true;
+            });
+            boxes.add(cb);
+            col.addView(cb);
+        }
+        col.addView(tv(t("(ለማስወገድ ተጭነው ይያዙ)", "(Press and hold a feed to remove it)"), 11, p.muted, false));
+        CheckBox near = new CheckBox(this);
+        near.setText(t("በአካባቢው ስሆን ብቻ አሳይ", "Only show while I'm in the area"));
+        near.setChecked(Feeds.nearbyOnly(this));
+        col.addView(near);
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.addView(smallButton(t("አሁን አድስ", "Refresh now"), v -> {
+            Toast.makeText(this, t("በማውረድ ላይ…", "Downloading…"), Toast.LENGTH_SHORT).show();
+            refreshFeeds(true);
+        }));
+        btns.addView(smallButton(t("+ ሊንክ ጨምር", "+ Add a calendar link"), v -> {
+            if (dlg[0] != null) dlg[0].dismiss();
+            addFeed();
+        }));
+        col.addView(btns);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(col);
+        dlg[0] = new AlertDialog.Builder(this)
+                .setTitle(t("በአካባቢዬ ያሉ ዝግጅቶች", "Events around me"))
+                .setView(sv)
+                .setPositiveButton(t("አስቀምጥ", "Save"), (d, w) -> {
+                    List<Feeds.Feed> l = Feeds.list(this);
+                    for (int i = 0; i < l.size() && i < boxes.size(); i++) l.get(i).enabled = boxes.get(i).isChecked();
+                    Feeds.save(this, l);
+                    Feeds.setNearbyOnly(this, near.isChecked());
+                    if (near.isChecked() && !Feeds.locationPermitted(this))
+                        requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC);
+                    refreshFeeds(false);
+                    render();
+                })
+                .setNeutralButton(t("አጥፋ", "Turn off"), (d, w) -> { Feeds.setOn(this, false); render(); })
+                .setNegativeButton(t("ተው", "Cancel"), null)
+                .show();
+    }
+
+    private void addFeed() {
+        LinearLayout col = column();
+        col.setPadding(dp(20), dp(12), dp(20), dp(4));
+        EditText name = new EditText(this);
+        name.setHint(t("ስም (ለምሳሌ፦ Alliance Ethio-Française)", "Name (e.g. Alliance Ethio-Française)"));
+        col.addView(name);
+        EditText url = new EditText(this);
+        url.setHint(t("የቀን መቁጠሪያ ሊንክ (.ics ወይም webcal://)", "Calendar link (.ics or webcal://)"));
+        url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        col.addView(url);
+        col.addView(tv(t("አካባቢው አሁን ያሉበት ቦታ ይሆናል።", "Its area is set to where you are now."), 12, p.muted, false));
+        new AlertDialog.Builder(this)
+                .setTitle(t("የዝግጅቶች ቀን መቁጠሪያ ጨምር", "Add an events calendar"))
+                .setView(col)
+                .setPositiveButton(t("ጨምር", "Add"), (d, w) -> {
+                    String u = url.getText().toString().trim();
+                    if (!u.startsWith("http") && !u.startsWith("webcal")) {
+                        Toast.makeText(this, t("ትክክለኛ ሊንክ ያስገቡ", "Enter a valid link"), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    Feeds.add(this, name.getText().toString().trim(), u);
+                    refreshFeeds(true);
+                    render();
+                })
+                .setNegativeButton(t("ተው", "Cancel"), null)
+                .show();
     }
 
     /** Offer to show Google Calendar events, or to allow access if it was turned on but not allowed. */
@@ -541,6 +745,12 @@ public class MainActivity extends Activity {
         if (gl != null) {
             col.addView(spacer(10));
             for (GCal.Ev ge : gl) col.addView(gcalRow(ge, GCal.when(this, ge) + (ge.calendar.isEmpty() ? "" : " · " + ge.calendar)));
+        }
+
+        List<Ics.Event> ll = Feeds.between(this, g, g).get(g);
+        if (ll != null) {
+            col.addView(spacer(10));
+            for (Ics.Event le : ll) col.addView(localRow(le, le.when(this) + " · " + le.feed));
         }
 
         List<Reminder> here = new ArrayList<>();
@@ -798,6 +1008,7 @@ public class MainActivity extends Activity {
 
     /** Add (r == null, starting on date) or edit a reminder. */
     private void editReminder(Reminder existing, EthDate date) {
+        final boolean isNew = existing == null || existing.id == 0; // id 0: pre-filled, not saved yet
         final Reminder r = new Reminder();
         if (existing != null) {
             r.id = existing.id;
@@ -884,7 +1095,7 @@ public class MainActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         sv.addView(col);
         AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle(existing == null ? t("አዲስ ማስታወሻ", "New reminder") : t("ማስታወሻ አስተካክል", "Edit reminder"))
+                .setTitle(isNew ? t("አዲስ ማስታወሻ", "New reminder") : t("ማስታወሻ አስተካክል", "Edit reminder"))
                 .setView(sv)
                 .setPositiveButton(t("አስቀምጥ", "Save"), (d, w) -> {
                     r.title = title.getText().toString().trim();
@@ -900,7 +1111,7 @@ public class MainActivity extends Activity {
                     render();
                 })
                 .setNegativeButton(t("ተው", "Cancel"), null);
-        if (existing != null) {
+        if (!isNew) {
             b.setNeutralButton(t("ሰርዝ", "Delete"), (d, w) -> new AlertDialog.Builder(this)
                     .setMessage(t("«" + label(existing) + "» ይሰረዝ?", "Delete \"" + label(existing) + "\"?"))
                     .setPositiveButton(t("ሰርዝ", "Delete"), (d2, w2) -> { Alarms.delete(this, existing.id); render(); })
@@ -934,6 +1145,7 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
         if (code == REQ_NOTIFY) { render(); Today.refresh(this); invalidateOptionsMenu(); }
+        if (code == REQ_LOC) render();
         if (code == REQ_CAL) {
             if (!GCal.permitted(this)) {
                 GCal.setWanted(this, false);

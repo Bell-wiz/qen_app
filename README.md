@@ -7,6 +7,7 @@ Ethiopian calendar for Android.
 - Converter: Ethiopian → Gregorian and Gregorian → Ethiopian, with weekday and holidays on that date
 - Holidays and fasts list for any year, with the next public holiday
 - Reminders on Ethiopian dates: once, every month (e.g. the 12th), or every year; also the day before if wanted
+- Events around you: public event calendars (.ics links, starting with Culture Club Addis), shown while the phone is in their area
 - Shows your Google Calendar events (read-only, from the calendars synced on the phone); tap one to open it in Google Calendar
 - Times shown in both clocks (08:00 · ከጠዋቱ 2:00)
 - Amharic or English, Ge'ez numerals on or off, week starting Monday or Sunday

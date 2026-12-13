@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Read-only: show Google Calendar events from the phone on the Ethiopian calendar -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Events around you: download public event calendars, and know roughly where the phone is -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Calendar reminders ring on time: granted automatically to calendar apps on Android 13+ -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
