@@ -900,6 +900,13 @@ public class MainActivity extends Activity {
         head.addView(arrow("›", v -> { holYear++; render(); }));
         col.addView(head);
 
+        LinearLayout bh = card();
+        bh.addView(tv(t("ባሕረ ሐሳብ " + Ui.num(this, holYear), "Bahire Hasab " + holYear), 16, p.primary, true));
+        bh.addView(tv(t("የዘንድሮ ተንቀሳቃሽ በዓላትና አጽዋማት እንዴት እንደተሰሉ ይመልከቱ ›",
+                "See how this year's movable feasts and fasts are reckoned ›"), 13, p.muted, false));
+        bh.setOnClickListener(v -> showBahireHasab(holYear));
+        col.addView(bh);
+
         List<Holidays.Event> all = Holidays.forYear(holYear);
         LocalDate today = LocalDate.now();
         if (holYear == EthDate.today().year) {
@@ -934,6 +941,89 @@ public class MainActivity extends Activity {
         note.setPadding(dp(4), dp(12), dp(4), 0);
         col.addView(note);
         return sv;
+    }
+
+    /** The Bahire Hasab worked out step by step for one year. */
+    private void showBahireHasab(int y) {
+        BahireHasab b = BahireHasab.of(y);
+        boolean am = Ui.amharic(this);
+        String[] days = am ? EthDate.DAYS_AM : new String[]{"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
+        LinearLayout col = column();
+        col.setPadding(dp(20), dp(14), dp(20), dp(8));
+        col.addView(tv(t("ባሕረ ሐሳብ ዘ" + Ui.num(this, y) + " ዓ.ም.", "Bahire Hasab for " + y + " E.C."), 20, p.text, true));
+        col.addView(tv(t("ባሕረ ሐሳብ ተንቀሳቃሽ በዓላትንና አጽዋማትን የሚያሰላ የቤተ ክርስቲያን አቆጣጠር ነው።",
+                "The Church's reckoning that fixes each year's movable feasts and fasts."), 13, p.muted, false));
+
+        String ev = am ? BahireHasab.EVANGELISTS_AM[b.evangelist] : BahireHasab.EVANGELISTS_EN[b.evangelist];
+        String metqeDate = EthDate.MONTHS_AM[b.metqeMonth - 1] + " " + Ui.num(this, b.metqeDay);
+        String ninDate = EthDate.MONTHS_AM[b.ninevehMonth - 1] + " " + Ui.num(this, b.ninevehDay);
+
+        bhStep(col, "1", t("ዓመተ ዓለም", "Year of the world (Amete Alem)"),
+                y + " + 5500 = " + b.ameteAlem);
+        bhStep(col, "2", t("ወንጌላዊ", "Evangelist"),
+                b.ameteAlem + " ÷ 4 → " + t("ቀሪ ", "remainder ") + b.evangelist + " → " + ev
+                        + (b.evangelist == 3 ? t(" (ጳጉሜን ፮ ቀን)", " (Pagume has 6 days)") : ""));
+        bhStep(col, "3", t("ጥንተ ቀመር (መስከረም ፩)", "New Year's weekday (Tinte Qemer)"),
+                "(" + b.ameteAlem + " + " + b.rabeet + ") ÷ 7 → " + t("ቀሪ ", "remainder ") + b.tinteQemer + " → " + days[b.tinteQemer]
+                        + t("\n(" + b.rabeet + " = ዓመተ ዓለም ÷ ፬፤ ፩ ሰኞ ነው)", "\n(" + b.rabeet + " = Amete Alem ÷ 4; 0 is Monday)"));
+        bhStep(col, "4", t("ወንበር", "Wenber"),
+                "(" + b.ameteAlem + " − 1) ÷ 19 → " + t("ቀሪ ", "remainder ") + b.wenber);
+        bhStep(col, "5", t("አበቅቴ", "Abeqte"),
+                "(" + b.wenber + " × 11) ÷ 30 → " + t("ቀሪ ", "remainder ") + b.abeqte);
+        bhStep(col, "6", t("መጥቅዕ", "Metqe"),
+                "(" + b.wenber + " × 19) ÷ 30 → " + t("ቀሪ ", "remainder ") + b.metqe
+                        + t("\n(አበቅቴ + መጥቅዕ = ፴)", "\n(Abeqte + Metqe = 30)"));
+        bhStep(col, "7", t("በዓለ መጥቅዕ", "Day of Metqe"),
+                metqeDate + " · " + days[b.metqeWeekday]
+                        + t("\n(መጥቅዕ ከ፲፬ ቢበልጥ በመስከረም፣ ቢያንስ በጥቅምት)", "\n(Metqe over 14: in Meskerem; under: in Tikimt)"));
+        bhStep(col, "8", t("መባጃ ሐመር", "Mebaja Hamer"),
+                b.metqeDay + " + " + b.tewsak + " " + t("(የ" + days[b.metqeWeekday] + " ተውሳክ)", "(Tewsak of " + days[b.metqeWeekday] + ")") + " = " + b.mebajaHamer
+                        + t("\nተውሳክ፦ ቅዳሜ ፰፣ እሑድ ፯፣ ሰኞ ፮፣ ማክሰኞ ፭፣ ረቡዕ ፬፣ ሐሙስ ፫፣ ዓርብ ፪",
+                        "\nTewsak: Sat 8, Sun 7, Mon 6, Tue 5, Wed 4, Thu 3, Fri 2"));
+        bhStep(col, "9", t("ጾመ ነነዌ", "Fast of Nineveh"),
+                ninDate + " · " + EthDate.dayName(b.nineveh()) + " · " + Ui.gregorianShort(b.nineveh())
+                        + t("\n(በዓለ መጥቅዕ በመስከረም ከሆነ በጥር፣ በጥቅምት ከሆነ በየካቲት" + (b.mebajaHamer > 30 ? "፤ ከ፴ ስላለፈ ፴ ተቀንሶ ወደሚቀጥለው ወር" : "") + ")",
+                        "\n(Day of Metqe in Meskerem → Nineveh in Tir; in Tikimt → Yekatit" + (b.mebajaHamer > 30 ? "; over 30, so 30 is taken off and it moves a month" : "") + ")"));
+
+        col.addView(sectionTitle(t("ከነነዌ ተቆጥረው", "Counted from Nineveh")));
+        for (int i = 0; i < BahireHasab.OFFSETS.length; i++) {
+            LocalDate g = b.feast(i);
+            EthDate e = EthDate.of(g);
+            String name = am ? BahireHasab.FEASTS_AM[i] : BahireHasab.FEASTS_EN[i];
+            String sub = (i == 0 ? "" : "+" + BahireHasab.OFFSETS[i] + " · ")
+                    + EthDate.dayName(g) + "፣ " + e.monthAm() + " " + Ui.num(this, e.day) + " · " + Ui.gregorianShort(g);
+            View row = listRow(i == 4 || i == 5 ? p.red : (i == 0 || i == 1 || i >= 9 ? 0xFF8A63C9 : p.feast), name, sub);
+            row.setOnClickListener(v -> showDay(g));
+            col.addView(row);
+        }
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(col);
+        new AlertDialog.Builder(this)
+                .setView(sv)
+                .setNeutralButton("‹ " + Ui.num(this, y - 1), (d, w) -> showBahireHasab(y - 1))
+                .setNegativeButton(t("ዝጋ", "Close"), null)
+                .setPositiveButton(Ui.num(this, y + 1) + " ›", (d, w) -> showBahireHasab(y + 1))
+                .show();
+    }
+
+    private void bhStep(LinearLayout col, String n, String title, String body) {
+        LinearLayout row = new LinearLayout(this);
+        row.setPadding(0, dp(10), 0, 0);
+        TextView num = tv(n, 14, p.onPrimary, true);
+        num.setGravity(Gravity.CENTER);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(p.primary);
+        num.setBackground(g);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(26), dp(26));
+        lp.setMargins(0, dp(2), dp(12), 0);
+        row.addView(num, lp);
+        LinearLayout texts = column();
+        texts.addView(tv(title, 15, p.text, true));
+        texts.addView(tv(body, 14, p.text, false));
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+        col.addView(row);
     }
 
     private View eventRow(Holidays.Event h, boolean withRelative) {

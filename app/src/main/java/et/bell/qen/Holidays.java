@@ -40,8 +40,13 @@ public final class Holidays {
 
     private static final Map<Integer, List<Event>> CACHE = new HashMap<>();
 
-    /** Easter (Fasika) of the Ethiopian year y, as a Gregorian date. */
+    /** Fasika of the Ethiopian year y, by the Bahire Hasab (Nineveh + 69 days). */
     public static LocalDate easter(int ethYear) {
+        return BahireHasab.of(ethYear).feast(5);
+    }
+
+    /** Julian-computus Easter of the Ethiopian year y; gives the same date, kept as a cross-check. */
+    static LocalDate easterComputus(int ethYear) {
         int y = ethYear + 8; // Easter falls in Gregorian year y
         int a = y % 4, b = y % 7, c = y % 19;
         int d = (19 * c + 15) % 30;

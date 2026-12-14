@@ -3,7 +3,7 @@
 Ethiopian calendar for Android.
 
 - Month view in the Ethiopian calendar with the Gregorian date in every cell; swipe or tap ‹ › to change month
-- Public holidays, Orthodox feasts and fasting days marked on the calendar (movable feasts by the Bahire Hasab)
+- Public holidays, Orthodox feasts and fasting days marked on the calendar (movable feasts by the Bahire Hasab, with a step-by-step page for any year)
 - Converter: Ethiopian → Gregorian and Gregorian → Ethiopian, with weekday and holidays on that date
 - Holidays and fasts list for any year, with the next public holiday
 - Reminders on Ethiopian dates: once, every month (e.g. the 12th), or every year; also the day before if wanted
