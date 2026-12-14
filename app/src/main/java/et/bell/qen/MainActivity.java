@@ -532,7 +532,12 @@ public class MainActivity extends Activity {
             String status;
             if (f.fetchedMs == 0) status = t("ገና አልወረደም", "Not downloaded yet");
             else if (!f.error.isEmpty()) status = t("ስህተት፦ ", "Error: ") + f.error;
-            else status = t("የወረደው፦ ", "Updated ") + Ui.relative(this, java.time.Instant.ofEpochMilli(f.fetchedMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate());
+            else {
+                int n = Feeds.upcoming(this, f);
+                status = (n == 0 ? t("የሚመጣ ዝግጅት የለም", "No upcoming events") : t(n + " የሚመጡ ዝግጅቶች", n + " upcoming events"))
+                        + " · " + t("የታደሰው፦ ", "updated ")
+                        + Ui.relative(this, java.time.Instant.ofEpochMilli(f.fetchedMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()).toLowerCase(java.util.Locale.ROOT);
+            }
             String area = Feeds.nearby(this, f) ? t("በአካባቢዎ", "in your area") : t("ከአካባቢዎ ውጭ", "outside your area");
             SpannableStringBuilder sb = new SpannableStringBuilder();
             dot(sb, f.color);

@@ -171,8 +171,12 @@ public final class Feeds {
             if (!f.enabled || (!force && now - f.fetchedMs < STALE_MS)) continue;
             try {
                 byte[] body = get(f.url);
-                String text = new String(body, StandardCharsets.UTF_8);
-                if (!text.contains("BEGIN:VCALENDAR")) throw new Exception("not a calendar feed");
+                String text = new String(body, StandardCharsets.UTF_8).trim();
+                // Some calendar plugins send an empty reply when there are no upcoming events.
+                if (text.isEmpty()) body = new byte[0];
+                else if (!text.contains("BEGIN:VCALENDAR")) {
+                    throw new Exception(text.startsWith("<") ? "the link gives a web page, not a calendar" : "not a calendar feed");
+                }
                 try (FileOutputStream out = new FileOutputStream(new File(c.getFilesDir(), "feed_" + f.id + ".ics"))) {
                     out.write(body);
                 }
@@ -183,7 +187,7 @@ public final class Feeds {
             f.fetchedMs = now;
             changed = true;
         }
-        if (changed) save(c, l);
+        if (changed) save(c, l); // also clears parsed events, so new downloads are read
         return changed;
     }
 
@@ -240,6 +244,14 @@ public final class Feeds {
             PARSED.put(f.id, l);
             return l;
         }
+    }
+
+    /** Events from today on, in this feed's last download. */
+    public static int upcoming(Context c, Feed f) {
+        LocalDate today = LocalDate.now();
+        int n = 0;
+        for (Ics.Event e : events(c, f)) if (!e.lastDate().isBefore(today)) n++;
+        return n;
     }
 
     public static void clearCache() {
