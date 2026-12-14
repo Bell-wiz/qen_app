@@ -67,6 +67,14 @@ public final class Today {
         return EthDate.dayName(d) + "፣ " + e.monthAm() + " " + Ui.num(c, e.day) + " ቀን " + Ui.num(c, e.year);
     }
 
+    /** Both dates as dd/mm/yyyy: "05/04/2019 ዓ.ም. · 14/12/2026 እ.ኤ.አ." */
+    static String numeric(Context c, LocalDate d) {
+        EthDate e = EthDate.of(d);
+        String eth = String.format(Locale.ROOT, "%02d/%02d/%04d", e.day, e.month, e.year);
+        String greg = String.format(Locale.ROOT, "%02d/%02d/%04d", d.getDayOfMonth(), d.getMonthValue(), d.getYear());
+        return eth + Ui.t(c, " ዓ.ም. · ", " E.C. · ") + greg + Ui.t(c, " እ.ኤ.አ.", " G.C.");
+    }
+
     /** Today's holidays and fast, if any. */
     static String note(Context c, LocalDate d) {
         StringBuilder sb = new StringBuilder();
@@ -99,7 +107,7 @@ public final class Today {
         LocalDate d = LocalDate.now();
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_date);
         v.setTextViewText(R.id.w_eth, ethLine(c, d));
-        v.setTextViewText(R.id.w_greg, Ui.gregorian(d));
+        v.setTextViewText(R.id.w_greg, numeric(c, d));
         v.setString(R.id.w_ethtime, "setTimeZone", ethZone());
         String n = note(c, d);
         v.setTextViewText(R.id.w_note, n);
