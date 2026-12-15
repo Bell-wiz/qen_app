@@ -6,23 +6,35 @@ def buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
 
 android {
     namespace 'et.bell.qen'
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId 'et.bell.qen'
         minSdk 26
-        targetSdk 34
+        targetSdk 36
         versionCode buildNumber
         versionName "1.0.${buildNumber}"
     }
 
-    // One fixed key, so every new build installs over the old one and keeps your reminders.
+    // GitHub APK: one fixed key, so every new build installs over the old one and keeps your reminders.
+    // This key is public (it is in this repository), so it is never used for Google Play.
+    // Google Play: a private upload key, given to the build by GitHub Actions secrets
+    // (QEN_UPLOAD_KEYSTORE = path to the decoded keystore, plus its passwords and alias).
+    def uploadStore = System.getenv("QEN_UPLOAD_KEYSTORE")
     signingConfigs {
         fixed {
             storeFile file('signing.keystore')
             storePassword 'qenapp'
             keyAlias 'qen'
             keyPassword 'qenapp'
+        }
+        if (uploadStore) {
+            upload {
+                storeFile file(uploadStore)
+                storePassword System.getenv("QEN_UPLOAD_STORE_PASSWORD")
+                keyAlias System.getenv("QEN_UPLOAD_KEY_ALIAS")
+                keyPassword System.getenv("QEN_UPLOAD_KEY_PASSWORD")
+            }
         }
     }
 
@@ -33,6 +45,12 @@ android {
         }
         debug {
             signingConfig signingConfigs.fixed
+        }
+        // Google Play build: `gradle bundlePlay` makes app/build/outputs/bundle/play/app-play.aab
+        play {
+            initWith release
+            matchingFallbacks = ['release']
+            signingConfig uploadStore ? signingConfigs.upload : null
         }
     }
 

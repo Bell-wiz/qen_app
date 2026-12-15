@@ -1,7 +1,9 @@
-name: Build APK
+name: Build APK and Play bundle
 
 on:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
   workflow_dispatch:
 
@@ -21,10 +23,41 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.14.3'
 
-      - name: Build
+      - name: Build APK
         run: gradle assembleRelease --no-daemon --stacktrace
+
+      # Google Play bundle, signed with the private upload key from the repository's secrets.
+      - name: Build Play bundle (AAB)
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.QEN_UPLOAD_KEYSTORE_BASE64 }}
+          QEN_UPLOAD_STORE_PASSWORD: ${{ secrets.QEN_UPLOAD_STORE_PASSWORD }}
+          QEN_UPLOAD_KEY_PASSWORD: ${{ secrets.QEN_UPLOAD_KEY_PASSWORD }}
+          QEN_UPLOAD_KEY_ALIAS: ${{ secrets.QEN_UPLOAD_KEY_ALIAS }}
+        run: |
+          if [ -z "$UPLOAD_KEYSTORE_BASE64" ]; then
+            echo "::warning::No upload key in the repository secrets, so no Play bundle was built."
+            exit 0
+          fi
+          missing=""
+          [ -z "$QEN_UPLOAD_STORE_PASSWORD" ] && missing="$missing QEN_UPLOAD_STORE_PASSWORD"
+          [ -z "$QEN_UPLOAD_KEY_PASSWORD" ] && missing="$missing QEN_UPLOAD_KEY_PASSWORD"
+          [ -z "$QEN_UPLOAD_KEY_ALIAS" ] && missing="$missing QEN_UPLOAD_KEY_ALIAS"
+          if [ -n "$missing" ]; then
+            echo "::error::The upload keystore secret is set, but these secrets are missing:$missing"
+            exit 1
+          fi
+          echo "$UPLOAD_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.keystore"
+          QEN_UPLOAD_KEYSTORE="$RUNNER_TEMP/upload.keystore" gradle bundlePlay --no-daemon --stacktrace
+          cp app/build/outputs/bundle/play/app-play.aab "Qen-play-1.0.${{ github.run_number }}.aab"
+          rm -f "$RUNNER_TEMP/upload.keystore"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Qen-play-bundle
+          path: Qen-play-*.aab
+          if-no-files-found: ignore
 
       - name: Rename APK
         run: |
@@ -37,6 +70,7 @@ jobs:
           path: Qen-app.zip
 
       - name: Publish release
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
