@@ -96,6 +96,7 @@ public class MainActivity extends Activity {
         nav.setBackgroundColor(p.card);
         root.addView(nav, new LinearLayout.LayoutParams(-1, dp(60)));
         setContentView(root);
+        fitSystemBars(root);
 
         ActionBar ab = getActionBar();
         if (ab != null) ab.setBackgroundDrawable(new ColorDrawable(Ui.night(this) ? 0xFF1C222B : p.primary));
@@ -1364,5 +1365,29 @@ public class MainActivity extends Activity {
         n.setWrapSelectorWheel(wrap);
         n.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         return n;
+    }
+
+    /**
+     * Android 15+ draws apps edge to edge: keep the bottom tabs above the gesture/navigation bar,
+     * with the tab colour running underneath it, and keep the bar's icons readable in dark mode.
+     */
+    private void fitSystemBars(LinearLayout root) {
+        if (Build.VERSION.SDK_INT < 35) return;
+        boolean night = Ui.night(this);
+        android.view.WindowInsetsController wic = getWindow().getInsetsController();
+        if (wic != null) wic.setSystemBarsAppearance(
+                night ? 0 : android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+            v.setPadding(bars.left, 0, bars.right, 0);
+            nav.setPadding(0, 0, 0, bars.bottom);
+            ViewGroup.LayoutParams lp = nav.getLayoutParams();
+            lp.height = dp(60) + bars.bottom;
+            nav.setLayoutParams(lp);
+            return insets;
+        });
+        root.requestApplyInsets();
     }
 }
