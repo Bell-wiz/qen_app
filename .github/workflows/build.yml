@@ -40,6 +40,14 @@ jobs:
             echo "::warning::No upload key in the repository secrets, so no Play bundle was built."
             exit 0
           fi
+          missing=""
+          [ -z "$QEN_UPLOAD_STORE_PASSWORD" ] && missing="$missing QEN_UPLOAD_STORE_PASSWORD"
+          [ -z "$QEN_UPLOAD_KEY_PASSWORD" ] && missing="$missing QEN_UPLOAD_KEY_PASSWORD"
+          [ -z "$QEN_UPLOAD_KEY_ALIAS" ] && missing="$missing QEN_UPLOAD_KEY_ALIAS"
+          if [ -n "$missing" ]; then
+            echo "::error::The upload keystore secret is set, but these secrets are missing:$missing"
+            exit 1
+          fi
           echo "$UPLOAD_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.keystore"
           QEN_UPLOAD_KEYSTORE="$RUNNER_TEMP/upload.keystore" gradle bundlePlay --no-daemon --stacktrace
           cp app/build/outputs/bundle/play/app-play.aab "Qen-play-1.0.${{ github.run_number }}.aab"
