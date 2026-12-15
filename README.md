@@ -17,3 +17,9 @@ Muslim holidays are calculated (Umm al-Qura) and can move by a day with the moon
 
 Every push to `main` builds the APK on GitHub Actions and publishes it as the latest release:
 `https://github.com/Bell-wiz/qen_app/releases/latest/download/Qen.apk`
+
+## Google Play
+
+The same workflow also builds `Qen-play-1.0.N.aab` for Google Play, signed with a private upload key kept in the repository's Actions secrets (`QEN_UPLOAD_KEYSTORE_BASE64`, `QEN_UPLOAD_STORE_PASSWORD`, `QEN_UPLOAD_KEY_PASSWORD`, `QEN_UPLOAD_KEY_ALIAS`). Download it from the run's artifacts and upload it in Play Console. The GitHub APK above stays signed with the old key, so sideloaded installs keep updating.
+
+Privacy policy: `docs/privacy.html`.
